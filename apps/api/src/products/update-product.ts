@@ -11,6 +11,7 @@ import { getFirestoreDb } from "../firebase/firebase-admin";
 import {
   assertDocumentExists,
   getAvailableCustomer,
+  type CustomerAvailabilityDocument,
   type SnapshotLike
 } from "../guards/firestore-business-guards";
 
@@ -102,6 +103,39 @@ function normalizeImages(
 
 function getCurrentPrimaryImageId(images?: ProductImageDocument[] | null) {
   return images?.find((image) => image.isPrimary)?.imageId ?? null;
+}
+
+// 既に商品へ紐づいている顧客はアーカイブ済みでも維持できる。利用可否の検証は新規・変更時のみ行う。
+async function getSoldCustomer(
+  transaction: FirestoreTransactionLike,
+  db: Firestore,
+  soldCustomerId: string,
+  currentSoldCustomerId: string | null
+) {
+  const customerReference = db.collection("customers").doc(soldCustomerId);
+
+  if (soldCustomerId === currentSoldCustomerId) {
+    const customerSnapshot = await assertDocumentExists(
+      transaction,
+      customerReference,
+      {
+        code: "CUSTOMER_NOT_FOUND",
+        field: "soldCustomerId",
+        message: "指定した顧客が見つかりません。顧客を選び直してください。"
+      }
+    );
+
+    return customerSnapshot.data() as CustomerAvailabilityDocument;
+  }
+
+  return getAvailableCustomer(transaction, customerReference, {
+    archivedDetailMessage: "アーカイブ済み顧客は指定できません。",
+    archivedMessage:
+      "選択した顧客は現在利用できません。別の顧客を選び直してください。",
+    field: "soldCustomerId",
+    notFoundDetailMessage: "指定した顧客が見つかりません。",
+    notFoundMessage: "指定した顧客が見つかりません。顧客を選び直してください。"
+  });
 }
 
 function areStringArraysEqual(left: string[], right: string[]) {
@@ -249,18 +283,11 @@ export async function updateProduct(
     const soldCustomerNameSnapshot =
       parsedInput.data.status === "sold" && soldCustomerId
         ? (
-            await getAvailableCustomer(
+            await getSoldCustomer(
               typedTransaction,
-              db.collection("customers").doc(soldCustomerId),
-              {
-                archivedDetailMessage: "アーカイブ済み顧客は指定できません。",
-                archivedMessage:
-                  "選択した顧客は現在利用できません。別の顧客を選び直してください。",
-                field: "soldCustomerId",
-                notFoundDetailMessage: "指定した顧客が見つかりません。",
-                notFoundMessage:
-                  "指定した顧客が見つかりません。顧客を選び直してください。"
-              }
+              db,
+              soldCustomerId,
+              product.soldCustomerId ?? null
             )
           ).name
         : null;

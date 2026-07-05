@@ -274,6 +274,7 @@ npm run build:web
 - `GET /api/products/:productId`
 - `PUT /api/products/:productId`
 - `DELETE /api/products/:productId`
+- `PATCH /api/products/status`
 - `POST /api/products/:productId/images`
 - `PUT /api/products/:productId/images/:imageId`
 - `DELETE /api/products/:productId/images/:imageId`

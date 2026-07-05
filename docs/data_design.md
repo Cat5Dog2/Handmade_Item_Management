@@ -636,6 +636,7 @@ MVPで定義する主要操作および主要エラーを記録し、障害調�
 |---|---|
 | `LOGIN` | ログイン |
 | `PRODUCT_UPDATED` | 商品更新 |
+| `PRODUCT_STATUS_BULK_UPDATED` | 商品ステータス一括更新 |
 | `PRODUCT_DELETED` | 商品論理削除 |
 | `CUSTOMER_UPDATED` | 顧客更新 |
 | `CUSTOMER_ARCHIVED` | 顧客アーカイブ |

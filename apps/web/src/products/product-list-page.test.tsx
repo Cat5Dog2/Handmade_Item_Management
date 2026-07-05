@@ -13,7 +13,8 @@ import { createAppQueryClient } from "../api/query-client";
 import { ProductListPage } from "./product-list-page";
 
 const apiClientMock = vi.hoisted(() => ({
-  get: vi.fn()
+  get: vi.fn(),
+  patch: vi.fn()
 }));
 
 const qrCodeMock = vi.hoisted(() => ({
@@ -169,6 +170,7 @@ describe("ProductListPage", () => {
   beforeEach(() => {
     productsMode = "success";
     apiClientMock.get.mockReset();
+    apiClientMock.patch.mockReset();
     qrCodeMock.toString.mockReset();
     qrCodeMock.toString.mockResolvedValue('<svg viewBox="0 0 10 10"></svg>');
     printMock = vi.fn();
@@ -257,6 +259,20 @@ describe("ProductListPage", () => {
                 page,
                 pageSize,
                 totalCount: bulkPrintProducts.length
+              }
+            };
+          }
+
+          if (keyword === "bulk-status") {
+            return {
+              data: {
+                items: [displayProduct, soldProduct]
+              },
+              meta: {
+                hasNext: false,
+                page,
+                pageSize,
+                totalCount: 2
               }
             };
           }
@@ -622,6 +638,101 @@ describe("ProductListPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "選択したQRを印刷" }));
 
     expect(printMock).toHaveBeenCalledTimes(1);
+  }, 10000);
+
+  it("updates statuses in bulk after confirmation", async () => {
+    apiClientMock.patch.mockResolvedValue({
+      data: {
+        status: "inStock",
+        updatedProductIds: ["HM-000001", "HM-000002"],
+        skippedProductIds: [],
+        updatedAt: "2026-04-18T10:00:00.000Z"
+      }
+    });
+
+    renderProductList("/products?keyword=bulk-status");
+
+    await screen.findByText("Blue Ribbon", undefined, { timeout: 8000 });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "ステータス一括更新" })
+    );
+
+    fireEvent.change(screen.getByLabelText("変更先ステータス"), {
+      target: { value: "inStock" }
+    });
+
+    fireEvent.click(screen.getByRole("listitem", { name: "Blue Ribbon" }));
+    fireEvent.click(screen.getByRole("listitem", { name: "Sold Ribbon" }));
+    expect(screen.getByText("2 / 100件選択中")).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "選択した商品を更新" })
+    );
+
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText(
+        "選択した2件を「在庫中」に更新します。よろしいですか？"
+      )
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        "販売済からステータスを戻すと販売日時が解除されます。"
+      )
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "更新する" }));
+
+    await waitFor(() => {
+      expect(apiClientMock.patch).toHaveBeenCalledWith(
+        API_PATHS.productsStatus,
+        {
+          body: {
+            productIds: ["HM-000001", "HM-000002"],
+            status: "inStock"
+          }
+        }
+      );
+    });
+
+    expect(
+      await screen.findByText(
+        "2件のステータスを「在庫中」に更新しました。",
+        undefined,
+        { timeout: 8000 }
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  }, 10000);
+
+  it("requires a target status and a selection before bulk updating", async () => {
+    renderProductList("/products?keyword=bulk-status");
+
+    await screen.findByText("Blue Ribbon", undefined, { timeout: 8000 });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "ステータス一括更新" })
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "選択した商品を更新" })
+    );
+    expect(
+      screen.getByText("変更先のステータスを選択してください。")
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("変更先ステータス"), {
+      target: { value: "marche" }
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "選択した商品を更新" })
+    );
+    expect(
+      screen.getByText("ステータスを変更する商品を1件以上選択してください。")
+    ).toBeInTheDocument();
+
+    expect(apiClientMock.patch).not.toHaveBeenCalled();
   }, 10000);
 
   it("limits bulk QR printing selection to thirty products", async () => {

@@ -1,4 +1,5 @@
 import type {
+  ProductBulkStatusUpdateData,
   ProductCreateData,
   ProductDeleteData,
   ProductDetailData,
@@ -11,6 +12,7 @@ import type {
 } from "@handmade/shared";
 import type { Router } from "express";
 import type { CreateProtectedAppContext } from "../app";
+import { bulkUpdateProductStatus } from "../products/bulk-update-product-status";
 import { createProductImage } from "../products/create-product-image";
 import { deleteProduct } from "../products/delete-product";
 import { createProduct } from "../products/create-product";
@@ -37,6 +39,9 @@ interface ProductListResult {
 }
 
 interface RegisterProductRoutesOptions {
+  bulkUpdateProductStatusHandler?: (
+    input: unknown
+  ) => Promise<ProductBulkStatusUpdateData>;
   createProductHandler?: (input: unknown) => Promise<ProductCreateData>;
   createProductTaskHandler?: (
     productId: string,
@@ -73,6 +78,8 @@ export function registerProductRoutes(
   context: CreateProtectedAppContext,
   options: RegisterProductRoutesOptions = {}
 ) {
+  const bulkUpdateProductStatusHandler =
+    options.bulkUpdateProductStatusHandler ?? bulkUpdateProductStatus;
   const createProductHandler = options.createProductHandler ?? createProduct;
   const createProductTaskHandler =
     options.createProductTaskHandler ?? createProductTask;
@@ -224,6 +231,32 @@ export function registerProductRoutes(
         sendSuccess(response, await createProductHandler(request.body), {
           statusCode: 201
         });
+      } catch (error) {
+        next(error);
+      }
+    }
+  );
+
+  router.patch(
+    "/products/status",
+    context.requireAuthMiddleware,
+    async (request, response, next) => {
+      try {
+        const result = await bulkUpdateProductStatusHandler(request.body);
+
+        await writeOperationLogSafely({
+          eventType: "PRODUCT_STATUS_BULK_UPDATED",
+          targetId: null,
+          summary: "商品ステータスを一括更新しました",
+          actorUid: request.authContext?.actorUid ?? null,
+          detail: {
+            status: result.status,
+            updatedProductIds: result.updatedProductIds,
+            skippedProductIds: result.skippedProductIds
+          }
+        }, context.logger);
+
+        sendSuccess(response, result);
       } catch (error) {
         next(error);
       }

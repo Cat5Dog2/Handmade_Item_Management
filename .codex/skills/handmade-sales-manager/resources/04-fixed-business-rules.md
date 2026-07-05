@@ -7,12 +7,14 @@
 - 論理削除済み商品は通常APIで参照不可
 
 ## ステータス
-- `beforeProduction`
 - `inProduction`
 - `completed`
-- `onDisplay`
+- `consignmentSale`
+- `marche`
 - `inStock`
 - `sold`
+
+旧コード `beforeProduction` / `onDisplay` は廃止済み(読み取り時に `inProduction` / `consignmentSale` へ正規化)。
 
 ## 販売日時
 - `sold` へ変更した時、`soldAt` 未設定なら現在時刻を設定
@@ -32,5 +34,5 @@ products/{productId}/thumb/{imageId}.webp
 ```
 
 ## QR販売済更新
-- 原則 `onDisplay` または `inStock` のみ販売済更新可
+- 原則 `consignmentSale` / `marche` / `inStock` のみ販売済更新可
 - 既に `sold` の商品は重複更新しない

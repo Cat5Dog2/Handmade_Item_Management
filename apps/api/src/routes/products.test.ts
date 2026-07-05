@@ -13,6 +13,7 @@ const getProductMock = vi.hoisted(() => vi.fn());
 const listProductTasksMock = vi.hoisted(() => vi.fn());
 const updateProductMock = vi.hoisted(() => vi.fn());
 const deleteProductMock = vi.hoisted(() => vi.fn());
+const bulkUpdateProductStatusMock = vi.hoisted(() => vi.fn());
 const writeOperationLogMock = vi.hoisted(() => vi.fn());
 
 vi.mock("../products/list-products", () => ({
@@ -55,6 +56,10 @@ vi.mock("../products/delete-product", () => ({
   deleteProduct: deleteProductMock
 }));
 
+vi.mock("../products/bulk-update-product-status", () => ({
+  bulkUpdateProductStatus: bulkUpdateProductStatusMock
+}));
+
 vi.mock("../operation-logs/write-operation-log", () => ({
   writeOperationLog: writeOperationLogMock
 }));
@@ -90,6 +95,7 @@ describe("products routes", () => {
     listProductTasksMock.mockReset();
     updateProductMock.mockReset();
     deleteProductMock.mockReset();
+    bulkUpdateProductStatusMock.mockReset();
     writeOperationLogMock.mockReset();
   });
 
@@ -569,6 +575,73 @@ describe("products routes", () => {
           "description",
           "tagIds"
         ]
+      }
+    });
+  });
+
+  it("returns AUTH_REQUIRED for unauthenticated bulk status update requests", async () => {
+    const response = await request(createTestApp())
+      .patch("/api/products/status")
+      .send({
+        productIds: ["HM-000001"],
+        status: "marche"
+      });
+
+    expect(response.status).toBe(401);
+    expect(response.body).toMatchObject({
+      code: "AUTH_REQUIRED"
+    });
+    expect(bulkUpdateProductStatusMock).not.toHaveBeenCalled();
+  });
+
+  it("returns the bulk status update envelope and records an operation log", async () => {
+    bulkUpdateProductStatusMock.mockResolvedValue({
+      status: "marche",
+      updatedProductIds: ["HM-000001"],
+      skippedProductIds: ["HM-000002"],
+      updatedAt: "2026-04-18T10:00:00.000Z"
+    });
+    writeOperationLogMock.mockResolvedValue({
+      logId: "log-bulk-status-001"
+    });
+
+    const response = await request(
+      createTestApp({
+        verifyIdToken: async () => ({
+          uid: "uid-1",
+          email: "owner@example.com"
+        })
+      })
+    )
+      .patch("/api/products/status")
+      .set("Authorization", "Bearer valid-token")
+      .send({
+        productIds: ["HM-000001", "HM-000002"],
+        status: "marche"
+      });
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({
+      data: {
+        status: "marche",
+        updatedProductIds: ["HM-000001"],
+        skippedProductIds: ["HM-000002"],
+        updatedAt: "2026-04-18T10:00:00.000Z"
+      }
+    });
+    expect(bulkUpdateProductStatusMock).toHaveBeenCalledWith({
+      productIds: ["HM-000001", "HM-000002"],
+      status: "marche"
+    });
+    expect(writeOperationLogMock).toHaveBeenCalledWith({
+      eventType: "PRODUCT_STATUS_BULK_UPDATED",
+      targetId: null,
+      summary: "商品ステータスを一括更新しました",
+      actorUid: "uid-1",
+      detail: {
+        status: "marche",
+        updatedProductIds: ["HM-000001"],
+        skippedProductIds: ["HM-000002"]
       }
     });
   });

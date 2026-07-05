@@ -744,6 +744,19 @@ textarea {
   font-weight: 800;
 }
 
+.product-list-status-toolbar__target {
+  margin-top: 8px;
+  max-width: 280px;
+}
+
+.product-list-status-toolbar .management-card__actions,
+.product-list-status-toolbar__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: stretch;
+}
+
 .product-list-pagination,
 .customer-list-pagination {
   display: flex;

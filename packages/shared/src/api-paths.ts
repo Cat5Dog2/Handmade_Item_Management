@@ -5,6 +5,7 @@ export const API_PATHS = {
   health: `${API_PATH_PREFIX}/health`,
   dashboard: `${API_PATH_PREFIX}/dashboard`,
   products: `${API_PATH_PREFIX}/products`,
+  productsStatus: `${API_PATH_PREFIX}/products/status`,
   customers: `${API_PATH_PREFIX}/customers`,
   categories: `${API_PATH_PREFIX}/categories`,
   tags: `${API_PATH_PREFIX}/tags`,

@@ -3,6 +3,7 @@ import {
   customerInputSchema,
   customerListQuerySchema,
   isoDateSchema,
+  productBulkStatusUpdateInputSchema,
   productCreateInputSchema,
   productListQuerySchema,
   productUpdateInputSchema,
@@ -33,6 +34,54 @@ describe("shared schemas", () => {
       isCustomOrder: true,
       isLimitedStock: true
     });
+  });
+
+  it("normalizes bulk status update input and rejects out-of-range counts", () => {
+    expect(
+      productBulkStatusUpdateInputSchema.parse({
+        productIds: ["HM-000001", " HM-000001 ", "HM-000002"],
+        status: "onDisplay"
+      })
+    ).toEqual({
+      productIds: ["HM-000001", "HM-000002"],
+      status: "consignmentSale"
+    });
+
+    expect(() =>
+      productBulkStatusUpdateInputSchema.parse({
+        productIds: [],
+        status: "marche"
+      })
+    ).toThrow();
+
+    expect(() =>
+      productBulkStatusUpdateInputSchema.parse({
+        productIds: Array.from({ length: 101 }, (_, index) => `HM-${index}`),
+        status: "marche"
+      })
+    ).toThrow();
+  });
+
+  it("deduplicates tag ids and rejects more than 20 entries", () => {
+    expect(
+      productCreateInputSchema.parse({
+        name: "Spring Accessory",
+        price: 2800,
+        categoryId: "cat_001",
+        tagIds: ["tag_001", " tag_001 ", "tag_002"],
+        status: "completed"
+      }).tagIds
+    ).toEqual(["tag_001", "tag_002"]);
+
+    expect(() =>
+      productCreateInputSchema.parse({
+        name: "Spring Accessory",
+        price: 2800,
+        categoryId: "cat_001",
+        tagIds: Array.from({ length: 21 }, (_, index) => `tag_${index}`),
+        status: "completed"
+      })
+    ).toThrow();
   });
 
   it("coerces product list query strings into normalized values", () => {

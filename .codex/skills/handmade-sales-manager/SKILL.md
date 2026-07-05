@@ -310,10 +310,10 @@ npm run build:web
 内部値は以下で固定する。
 
 ```text
-beforeProduction
 inProduction
 completed
-onDisplay
+consignmentSale
+marche
 inStock
 sold
 ```
@@ -321,11 +321,12 @@ sold
 - UI で表示名へ変換する
 - `soldAt` は `sold` 変更時に未設定なら設定
 - `sold` から戻す場合は `soldAt=null`
+- 旧コード `beforeProduction` / `onDisplay` は廃止済み。読み取り時に `inProduction` / `consignmentSale` へ正規化する
 
 ### 7.5 QR 販売更新
-- QR で販売済更新できるのは `onDisplay` / `inStock` のみ
+- QR で販売済更新できるのは `consignmentSale` / `marche` / `inStock` のみ
 - `sold` は重複更新しない
-- `beforeProduction` / `inProduction` / `completed` は QR 販売更新不可
+- `inProduction` / `completed` は QR 販売更新不可
 
 ### 7.6 画像処理
 #### 受付条件

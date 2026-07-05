@@ -383,6 +383,118 @@ describe("listProducts", () => {
     });
   });
 
+  it.each([
+    {
+      sortBy: "price",
+      sortOrder: "asc",
+      expectedProductIds: ["HM-000032", "HM-000030", "HM-000031"]
+    },
+    {
+      sortBy: "price",
+      sortOrder: "desc",
+      expectedProductIds: ["HM-000031", "HM-000030", "HM-000032"]
+    },
+    {
+      sortBy: "createdAt",
+      sortOrder: "asc",
+      expectedProductIds: ["HM-000031", "HM-000032", "HM-000030"]
+    },
+    {
+      sortBy: "productId",
+      sortOrder: "desc",
+      expectedProductIds: ["HM-000032", "HM-000031", "HM-000030"]
+    }
+  ])(
+    "sorts products by $sortBy $sortOrder",
+    async ({ sortBy, sortOrder, expectedProductIds }) => {
+      const productsGet = vi.fn().mockResolvedValue({
+        docs: [
+          createDocumentSnapshot({
+            categoryId: "cat-a",
+            createdAt: createTimestamp("2026-04-19T12:00:00.000Z"),
+            description: "Middle price",
+            images: [],
+            isDeleted: false,
+            name: "Pin B",
+            price: 1500,
+            productId: "HM-000030",
+            soldAt: null,
+            status: "inStock",
+            tagIds: [],
+            updatedAt: createTimestamp("2026-04-19T12:00:00.000Z")
+          }),
+          createDocumentSnapshot({
+            categoryId: "cat-a",
+            createdAt: createTimestamp("2026-04-17T12:00:00.000Z"),
+            description: "Highest price",
+            images: [],
+            isDeleted: false,
+            name: "Pin C",
+            price: 3000,
+            productId: "HM-000031",
+            soldAt: null,
+            status: "inStock",
+            tagIds: [],
+            updatedAt: createTimestamp("2026-04-20T12:00:00.000Z")
+          }),
+          createDocumentSnapshot({
+            categoryId: "cat-a",
+            createdAt: createTimestamp("2026-04-18T12:00:00.000Z"),
+            description: "Lowest price",
+            images: [],
+            isDeleted: false,
+            name: "Pin A",
+            price: 500,
+            productId: "HM-000032",
+            soldAt: null,
+            status: "inStock",
+            tagIds: [],
+            updatedAt: createTimestamp("2026-04-18T12:00:00.000Z")
+          })
+        ]
+      });
+      const productQuery = {
+        get: productsGet,
+        where: vi.fn()
+      };
+      productQuery.where.mockReturnValue(productQuery);
+      const db = {
+        collection: vi.fn((collectionName: string) => {
+          if (collectionName === "products") {
+            return {
+              where: vi.fn().mockReturnValue(productQuery)
+            };
+          }
+
+          if (collectionName === "categories" || collectionName === "tags") {
+            return {
+              get: vi.fn().mockResolvedValue({ docs: [] })
+            };
+          }
+
+          throw new Error(`Unexpected collection ${collectionName}`);
+        })
+      };
+
+      const result = await listProducts(
+        {
+          sortBy,
+          sortOrder
+        },
+        {
+          db: db as never,
+          bucket: {
+            file: vi.fn()
+          } as never
+        }
+      );
+
+      expect(result.data.items.map((item) => item.productId)).toEqual(
+        expectedProductIds
+      );
+    }
+  );
+
   it("rejects invalid list queries", async () => {
     await expect(
       listProducts({

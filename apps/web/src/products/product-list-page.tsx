@@ -13,7 +13,6 @@ import type {
 } from "@handmade/shared";
 import {
   API_PATHS,
-  MAX_PRODUCT_BULK_STATUS_UPDATE_COUNT,
   PRODUCT_STATUS_LABELS,
   PRODUCT_STATUSES,
   productListQuerySchema
@@ -64,6 +63,7 @@ interface ProductListFilterState {
   includeSold: boolean;
   keyword: string;
   limitedStock: ProductFlagFilter;
+  pageSize: number;
   sortBy: ProductSortBy;
   sortOrder: SortOrder;
   status: ProductStatus | "";
@@ -83,8 +83,10 @@ interface ProductStatusUpdateItem {
 }
 
 const DEFAULT_PAGE_SIZE = 50;
+const PAGE_SIZE_OPTIONS = [50, 100, 200] as const;
 const BULK_QR_PRINT_LIMIT = 30;
-const BULK_STATUS_UPDATE_LIMIT = MAX_PRODUCT_BULK_STATUS_UPDATE_COUNT;
+// 全件選択はAPIのpageSize上限(200)でページを巡回して取得する
+const BULK_STATUS_SELECT_ALL_PAGE_SIZE = 200;
 const BULK_STATUS_SOLD_ROLLBACK_WARNING =
   "販売済からステータスを戻すと販売日時が解除されます。";
 const BULK_STATUS_NO_TARGET_MESSAGE = "変更先のステータスを選択してください。";
@@ -92,6 +94,8 @@ const BULK_STATUS_NO_SELECTION_MESSAGE =
   "ステータスを変更する商品を1件以上選択してください。";
 const BULK_STATUS_UPDATE_FAILED_MESSAGE =
   "ステータスの一括更新に失敗しました。再度お試しください。";
+const BULK_STATUS_SELECT_ALL_FAILED_MESSAGE =
+  "検索結果の全件選択に失敗しました。再度お試しください。";
 const BULK_PRINT_SCROLL_GAP_PX = 12;
 const DEFAULT_QUERY: Required<
   Pick<
@@ -120,6 +124,7 @@ const DEFAULT_FILTER_STATE: ProductListFilterState = {
   includeSold: true,
   keyword: "",
   limitedStock: DEFAULT_QUERY.limitedStock,
+  pageSize: DEFAULT_QUERY.pageSize,
   sortBy: DEFAULT_QUERY.sortBy,
   sortOrder: DEFAULT_QUERY.sortOrder,
   status: "",
@@ -185,6 +190,7 @@ function toFilterState(query: ProductListQuery): ProductListFilterState {
     includeSold: query.includeSold ?? DEFAULT_QUERY.includeSold,
     keyword: query.keyword ?? "",
     limitedStock: query.limitedStock ?? DEFAULT_QUERY.limitedStock,
+    pageSize: query.pageSize ?? DEFAULT_QUERY.pageSize,
     sortBy: query.sortBy ?? DEFAULT_QUERY.sortBy,
     sortOrder: query.sortOrder ?? DEFAULT_QUERY.sortOrder,
     status: query.status ?? "",
@@ -208,11 +214,7 @@ function buildProductListRequestQuery(query: ProductListQuery) {
   };
 }
 
-function buildSearchParams(
-  filters: ProductListFilterState,
-  pageSize: number,
-  page: number
-) {
+function buildSearchParams(filters: ProductListFilterState, page: number) {
   const searchParams = new URLSearchParams();
   const keyword = filters.keyword.trim();
   const status = filters.status || undefined;
@@ -254,8 +256,8 @@ function buildSearchParams(
     searchParams.set("page", String(page));
   }
 
-  if (pageSize !== DEFAULT_QUERY.pageSize) {
-    searchParams.set("pageSize", String(pageSize));
+  if (filters.pageSize !== DEFAULT_QUERY.pageSize) {
+    searchParams.set("pageSize", String(filters.pageSize));
   }
 
   if (!includeSold) {
@@ -274,6 +276,7 @@ function isDefaultFilterState(filters: ProductListFilterState) {
     filters.includeSold === DEFAULT_FILTER_STATE.includeSold &&
     filters.keyword === DEFAULT_FILTER_STATE.keyword &&
     filters.limitedStock === DEFAULT_FILTER_STATE.limitedStock &&
+    filters.pageSize === DEFAULT_FILTER_STATE.pageSize &&
     filters.sortBy === DEFAULT_FILTER_STATE.sortBy &&
     filters.sortOrder === DEFAULT_FILTER_STATE.sortOrder &&
     filters.status === DEFAULT_FILTER_STATE.status &&
@@ -562,7 +565,6 @@ export function ProductListPage() {
   const applyFilters = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    const pageSize = currentQuery.pageSize ?? DEFAULT_QUERY.pageSize;
     const includeSold =
       draftFilters.status === "sold" ? true : draftFilters.includeSold;
     const nextQueryInput: ProductListQuery = {
@@ -572,7 +574,7 @@ export function ProductListPage() {
       keyword: draftFilters.keyword || undefined,
       limitedStock: draftFilters.limitedStock,
       page: DEFAULT_QUERY.page,
-      pageSize,
+      pageSize: draftFilters.pageSize,
       sortBy: draftFilters.sortBy,
       sortOrder: draftFilters.sortOrder,
       status: draftFilters.status || undefined,
@@ -592,7 +594,7 @@ export function ProductListPage() {
     const nextQuery = normalizeProductListQuery(parsedNextQuery.data);
     setNotice(null);
     setSearchParams(
-      buildSearchParams(toFilterState(nextQuery), pageSize, DEFAULT_QUERY.page)
+      buildSearchParams(toFilterState(nextQuery), DEFAULT_QUERY.page)
     );
   };
 
@@ -601,24 +603,12 @@ export function ProductListPage() {
     previousIncludeSoldRef.current = DEFAULT_FILTER_STATE.includeSold;
     setDraftFilters(DEFAULT_FILTER_STATE);
     setIsFilterPanelOpen(false);
-    setSearchParams(
-      buildSearchParams(
-        DEFAULT_FILTER_STATE,
-        currentQuery.pageSize ?? DEFAULT_PAGE_SIZE,
-        1
-      )
-    );
+    setSearchParams(buildSearchParams(DEFAULT_FILTER_STATE, 1));
   };
 
   const movePage = (nextPage: number) => {
     setNotice(null);
-    setSearchParams(
-      buildSearchParams(
-        toFilterState(currentQuery),
-        currentQuery.pageSize ?? DEFAULT_PAGE_SIZE,
-        nextPage
-      )
-    );
+    setSearchParams(buildSearchParams(toFilterState(currentQuery), nextPage));
   };
 
   const handleStatusChange = (event: ChangeEvent<HTMLSelectElement>) => {
@@ -742,10 +732,6 @@ export function ProductListPage() {
         return current;
       }
 
-      if (current.length >= BULK_STATUS_UPDATE_LIMIT) {
-        return current;
-      }
-
       return [
         ...current,
         {
@@ -757,16 +743,11 @@ export function ProductListPage() {
     });
   };
 
-  const selectAllVisibleStatusProducts = () => {
-    setNotice(null);
+  const mergeStatusProducts = (products: ProductListItem[]) => {
     setSelectedStatusProducts((current) => {
       const next = [...current];
 
-      for (const product of productItems) {
-        if (next.length >= BULK_STATUS_UPDATE_LIMIT) {
-          break;
-        }
-
+      for (const product of products) {
         if (next.some((item) => item.productId === product.productId)) {
           continue;
         }
@@ -780,6 +761,70 @@ export function ProductListPage() {
 
       return next;
     });
+  };
+
+  const selectAllVisibleStatusProducts = () => {
+    setNotice(null);
+    mergeStatusProducts(productItems);
+  };
+
+  const selectAllStatusResultsMutation = useMutation({
+    mutationFn: async () => {
+      const requestQuery = buildProductListRequestQuery(currentQuery);
+      const items: ProductListItem[] = [];
+      let page = 1;
+      let lastPage = 1;
+
+      do {
+        const response = await apiClient.get<ProductListData, ProductListMeta>(
+          API_PATHS.products,
+          {
+            query: {
+              ...requestQuery,
+              page,
+              pageSize: BULK_STATUS_SELECT_ALL_PAGE_SIZE
+            }
+          }
+        );
+
+        items.push(...response.data.items);
+
+        if (!response.meta?.hasNext) {
+          break;
+        }
+
+        lastPage = Math.max(
+          Math.ceil(
+            response.meta.totalCount / BULK_STATUS_SELECT_ALL_PAGE_SIZE
+          ),
+          1
+        );
+        page += 1;
+      } while (page <= lastPage);
+
+      return items;
+    },
+    onSuccess: (items) => {
+      // 取得完了前に選択モードを離れた場合は選択状態を復元しない
+      if (!isBulkStatusMode) {
+        return;
+      }
+
+      mergeStatusProducts(items);
+    },
+    onError: (error) => {
+      setNotice({
+        message: getApiErrorDisplayMessage(error, {
+          fallbackMessage: BULK_STATUS_SELECT_ALL_FAILED_MESSAGE
+        }),
+        type: "error"
+      });
+    }
+  });
+
+  const selectAllStatusResults = () => {
+    setNotice(null);
+    selectAllStatusResultsMutation.mutate();
   };
 
   const requestBulkStatusUpdate = () => {
@@ -940,8 +985,8 @@ export function ProductListPage() {
       Boolean(bulkPrintQrSvgs[product.productId])
     );
   const selectedStatusCount = selectedStatusProducts.length;
-  const canSelectMoreStatusProducts =
-    selectedStatusCount < BULK_STATUS_UPDATE_LIMIT;
+  const isBulkStatusBusy =
+    bulkStatusMutation.isPending || selectAllStatusResultsMutation.isPending;
   const hasSoldRollbackSelection =
     bulkStatusTarget !== "" &&
     bulkStatusTarget !== "sold" &&
@@ -1229,7 +1274,10 @@ export function ProductListPage() {
                   }
                 >
                   <option value="updatedAt">更新日時</option>
+                  <option value="createdAt">登録日時</option>
                   <option value="name">商品名</option>
+                  <option value="price">価格</option>
+                  <option value="productId">商品ID</option>
                 </select>
               </div>
 
@@ -1253,6 +1301,39 @@ export function ProductListPage() {
                 >
                   <option value="desc">降順</option>
                   <option value="asc">昇順</option>
+                </select>
+              </div>
+
+              <div className="auth-field">
+                <label
+                  className="auth-field__label"
+                  htmlFor="product-page-size"
+                >
+                  表示件数
+                </label>
+                <select
+                  id="product-page-size"
+                  className="auth-field__input"
+                  value={String(draftFilters.pageSize)}
+                  onChange={(event) =>
+                    setDraftFilters((current) => ({
+                      ...current,
+                      pageSize: Number(event.target.value)
+                    }))
+                  }
+                >
+                  {PAGE_SIZE_OPTIONS.some(
+                    (option) => option === draftFilters.pageSize
+                  ) ? null : (
+                    <option value={draftFilters.pageSize}>
+                      {draftFilters.pageSize}件
+                    </option>
+                  )}
+                  {PAGE_SIZE_OPTIONS.map((option) => (
+                    <option key={option} value={option}>
+                      {option}件
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
@@ -1351,8 +1432,7 @@ export function ProductListPage() {
                 ステータス一括更新
               </h3>
               <p className="management-form__hint">
-                変更先ステータスを選び、更新する商品を1〜
-                {BULK_STATUS_UPDATE_LIMIT}件選択してください。
+                変更先ステータスを選び、更新する商品を1件以上選択してください。
               </p>
               <div className="auth-field product-list-status-toolbar__target">
                 <label
@@ -1380,13 +1460,13 @@ export function ProductListPage() {
                 </select>
               </div>
               <p className="product-list-print-toolbar__status" role="status">
-                {selectedStatusCount} / {BULK_STATUS_UPDATE_LIMIT}件選択中
+                {selectedStatusCount}件選択中
               </p>
             </div>
             <div className="management-card__actions product-list-status-toolbar__actions">
               <button
                 className="primary-button"
-                disabled={bulkStatusMutation.isPending}
+                disabled={isBulkStatusBusy}
                 type="button"
                 onClick={requestBulkStatusUpdate}
               >
@@ -1394,9 +1474,17 @@ export function ProductListPage() {
               </button>
               <button
                 className="secondary-button"
-                disabled={
-                  productItems.length === 0 || bulkStatusMutation.isPending
-                }
+                disabled={totalCount === 0 || isBulkStatusBusy}
+                type="button"
+                onClick={selectAllStatusResults}
+              >
+                {selectAllStatusResultsMutation.isPending
+                  ? "全件選択中..."
+                  : "検索結果を全件選択"}
+              </button>
+              <button
+                className="secondary-button"
+                disabled={productItems.length === 0 || isBulkStatusBusy}
                 type="button"
                 onClick={selectAllVisibleStatusProducts}
               >
@@ -1404,9 +1492,7 @@ export function ProductListPage() {
               </button>
               <button
                 className="secondary-button"
-                disabled={
-                  selectedStatusCount === 0 || bulkStatusMutation.isPending
-                }
+                disabled={selectedStatusCount === 0 || isBulkStatusBusy}
                 type="button"
                 onClick={clearBulkStatusSelection}
               >
@@ -1414,7 +1500,7 @@ export function ProductListPage() {
               </button>
               <button
                 className="secondary-button"
-                disabled={bulkStatusMutation.isPending}
+                disabled={isBulkStatusBusy}
                 type="button"
                 onClick={stopBulkStatusMode}
               >
@@ -1454,9 +1540,10 @@ export function ProductListPage() {
                   const isSelected = isBulkPrintMode
                     ? isPrintSelected
                     : isStatusSelected;
-                  const isSelectDisabled = isBulkPrintMode
-                    ? !isPrintSelected && !canSelectMorePrintProducts
-                    : !isStatusSelected && !canSelectMoreStatusProducts;
+                  const isSelectDisabled =
+                    isBulkPrintMode &&
+                    !isPrintSelected &&
+                    !canSelectMorePrintProducts;
                   const selectAriaLabel = isBulkPrintMode
                     ? `${product.name}を印刷対象に選択`
                     : `${product.name}をステータス更新対象に選択`;

@@ -30,12 +30,14 @@ interface ProductImageDocument {
 
 interface ProductDocument {
   categoryId: string;
+  createdAt?: Timestamp;
   description: string;
   images?: ProductImageDocument[] | null;
   isCustomOrder?: boolean;
   isLimitedStock?: boolean;
   isDeleted: boolean;
   name: string;
+  price?: number;
   productId: string;
   soldAt: Timestamp | null;
   status: ProductStatus;
@@ -69,10 +71,12 @@ interface ListProductsOptions {
 interface ProductRecord {
   categoryId: string;
   categoryName: string | null;
+  createdAt: Date;
   images: ProductImageDocument[];
   isCustomOrder: boolean;
   isLimitedStock: boolean;
   name: string;
+  price: number;
   productId: string;
   searchableText: string;
   status: ProductStatus;
@@ -133,10 +137,12 @@ function toProductRecord(
   return {
     categoryId: data.categoryId,
     categoryName,
+    createdAt: data.createdAt ? toDate(data.createdAt) : toDate(data.updatedAt),
     images,
     isCustomOrder: data.isCustomOrder ?? false,
     isLimitedStock: data.isLimitedStock ?? false,
     name: data.name,
+    price: data.price ?? 0,
     productId: data.productId,
     searchableText: createSearchableText([
       data.productId,
@@ -199,18 +205,34 @@ function doesProductMatchQuery(
   return true;
 }
 
+function compareProductsBySortField(
+  left: ProductRecord,
+  right: ProductRecord,
+  sortBy: NonNullable<ProductListQuery["sortBy"]>
+) {
+  switch (sortBy) {
+    case "name":
+      return normalizeSearchKeyword(left.name).localeCompare(
+        normalizeSearchKeyword(right.name)
+      );
+    case "price":
+      return left.price - right.price;
+    case "createdAt":
+      return left.createdAt.getTime() - right.createdAt.getTime();
+    case "productId":
+      return left.productId.localeCompare(right.productId);
+    default:
+      return left.updatedAt.getTime() - right.updatedAt.getTime();
+  }
+}
+
 function compareProducts(
   left: ProductRecord,
   right: ProductRecord,
   sortBy: NonNullable<ProductListQuery["sortBy"]>,
   sortOrder: NonNullable<ProductListQuery["sortOrder"]>
 ) {
-  const baseComparison =
-    sortBy === "name"
-      ? normalizeSearchKeyword(left.name).localeCompare(
-          normalizeSearchKeyword(right.name)
-        )
-      : left.updatedAt.getTime() - right.updatedAt.getTime();
+  const baseComparison = compareProductsBySortField(left, right, sortBy);
 
   if (baseComparison !== 0) {
     return sortOrder === "asc" ? baseComparison : -baseComparison;

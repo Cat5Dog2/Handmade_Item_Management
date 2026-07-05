@@ -395,8 +395,8 @@ Firebase Authentication による本人認証成功後、`operationLogs` に `LO
 | パラメータ | 型 | 必須 | 既定値 | 説明 |
 |---|---|---|---|---|
 | `page` | number | 任意 | `1` | 1以上の整数 |
-| `pageSize` | number | 任意 | `50` | 1〜100 |
-| `sortBy` | string | 任意 | `updatedAt` | `updatedAt` / `name` |
+| `pageSize` | number | 任意 | `50` | 1〜200 |
+| `sortBy` | string | 任意 | `updatedAt` | `updatedAt` / `createdAt` / `name` / `price` / `productId` |
 | `sortOrder` | string | 任意 | `desc` | `asc` / `desc` |
 | `keyword` | string | 任意 | - | 最大100文字、前後空白除去、改行不可、タブ不可、制御文字不可または無害化 |
 | `categoryId` | string | 任意 | - | カテゴリID |
@@ -702,7 +702,7 @@ Firebase Authentication による本人認証成功後、`operationLogs` に `LO
 ### リクエストボディ
 | 項目 | 型 | 必須 | 説明 |
 |---|---|---|---|
-| `productIds` | string[] | 必須 | 対象商品ID配列。1〜100件、重複IDは除去 |
+| `productIds` | string[] | 必須 | 対象商品ID配列。1件以上（件数上限なし）、重複IDは除去 |
 | `status` | string | 必須 | 変更先ステータス内部コード |
 
 ### リクエスト例
@@ -1809,7 +1809,7 @@ QRコード読取値から商品を特定し、販売済更新可否を返す。
 | カテゴリ名 | 必須、最大50文字、同名不可 |
 | タグ名 | 必須、最大50文字、同名不可 |
 | 商品のタグ指定 | 最大20個、重複IDは保存前に除去 |
-| ステータス一括更新の商品指定 | 1〜100件、重複IDは除去 |
+| ステータス一括更新の商品指定 | 1件以上（件数上限なし）、重複IDは除去 |
 | タスク名 | 必須、最大100文字、空白のみ不可 |
 | タスク内容 | 最大2000文字 |
 | 顧客名 | 必須、最大100文字、空白のみ不可、改行不可 |

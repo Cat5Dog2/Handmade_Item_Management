@@ -15,7 +15,13 @@ import {
   normalizeStringInput
 } from "./string-schemas";
 
-const PRODUCT_SORT_FIELDS = ["updatedAt", "name"] as const;
+const PRODUCT_SORT_FIELDS = [
+  "updatedAt",
+  "createdAt",
+  "name",
+  "price",
+  "productId"
+] as const;
 const PRODUCT_FLAG_FILTERS = ["all", "only", "exclude"] as const;
 const CUSTOMER_SORT_FIELDS = ["updatedAt", "lastPurchaseAt", "name"] as const;
 const SORT_ORDERS = ["asc", "desc"] as const;
@@ -223,7 +229,7 @@ export const productListQuerySchema = z.object({
   page: optionalPositiveIntegerSchema,
   pageSize: z.preprocess(
     emptyStringToUndefined,
-    z.coerce.number().int().min(1).max(100).optional()
+    z.coerce.number().int().min(1).max(200).optional()
   ),
   sortBy: z.preprocess(emptyStringToUndefined, productSortBySchema.optional()),
   sortOrder: z.preprocess(emptyStringToUndefined, sortOrderSchema.optional()),
@@ -277,16 +283,10 @@ export const productUpdateInputSchema = z.object({
   soldCustomerId: nullableIdentifierSchema
 });
 
-export const MAX_PRODUCT_BULK_STATUS_UPDATE_COUNT = 100;
-
 export const productBulkStatusUpdateInputSchema = z.object({
   productIds: z
     .array(identifierSchema)
     .min(1, "ステータスを変更する商品を1件以上指定してください。")
-    .max(
-      MAX_PRODUCT_BULK_STATUS_UPDATE_COUNT,
-      `一括更新できる商品は最大${MAX_PRODUCT_BULK_STATUS_UPDATE_COUNT}件です。`
-    )
     .transform((productIds) => [...new Set(productIds)]),
   status: productStatusSchema
 });

@@ -96,6 +96,22 @@ const bulkPrintProducts = Array.from({ length: 31 }, (_, index) => {
   };
 });
 
+const bulkAllProducts = Array.from({ length: 250 }, (_, index) => {
+  const productNumber = index + 1;
+  const productId = `HM-${String(productNumber + 100).padStart(6, "0")}`;
+
+  return {
+    categoryName: "アクセサリー",
+    isCustomOrder: false,
+    isLimitedStock: false,
+    name: `All Product ${String(productNumber).padStart(3, "0")}`,
+    productId,
+    status: "inStock" as const,
+    thumbnailUrl: null,
+    updatedAt: "2026-04-18T00:00:00Z"
+  };
+});
+
 let productsMode: "success" | "error" = "success";
 let printMock: ReturnType<typeof vi.fn>;
 let resolveDelayedProducts: ((value: unknown) => void) | null;
@@ -263,6 +279,22 @@ describe("ProductListPage", () => {
             };
           }
 
+          if (keyword === "bulk-all") {
+            const startIndex = (page - 1) * pageSize;
+
+            return {
+              data: {
+                items: bulkAllProducts.slice(startIndex, startIndex + pageSize)
+              },
+              meta: {
+                hasNext: startIndex + pageSize < bulkAllProducts.length,
+                page,
+                pageSize,
+                totalCount: bulkAllProducts.length
+              }
+            };
+          }
+
           if (keyword === "bulk-status") {
             return {
               data: {
@@ -357,6 +389,48 @@ describe("ProductListPage", () => {
         })
       })
     );
+  }, 10000);
+
+  it("applies the added sort fields through the filter panel", async () => {
+    renderProductList("/products");
+
+    await ensureProductFiltersOpen();
+
+    const sortBySelect = await screen.findByLabelText("並び順", undefined, {
+      timeout: 8000
+    });
+
+    expect(
+      within(sortBySelect)
+        .getAllByRole("option")
+        .map((option) => option.textContent)
+    ).toEqual(["更新日時", "登録日時", "商品名", "価格", "商品ID"]);
+
+    fireEvent.change(sortBySelect, { target: { value: "price" } });
+    fireEvent.change(screen.getByLabelText("並び順方向"), {
+      target: { value: "asc" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "絞り込む" }));
+
+    await waitFor(() => {
+      const locationSearch =
+        screen.getByTestId("location-probe").textContent ?? "";
+      const searchParams = new URLSearchParams(locationSearch);
+
+      expect(searchParams.get("sortBy")).toBe("price");
+      expect(searchParams.get("sortOrder")).toBe("asc");
+    });
+
+    await waitFor(() => {
+      expect(getLatestProductCall()?.[1]).toEqual(
+        expect.objectContaining({
+          query: expect.objectContaining({
+            sortBy: "price",
+            sortOrder: "asc"
+          })
+        })
+      );
+    });
   }, 10000);
 
   it("collapses product filters by default and expands them from the header control", async () => {
@@ -531,6 +605,45 @@ describe("ProductListPage", () => {
     );
   }, 10000);
 
+  it("switches the page size through the filter panel", async () => {
+    renderProductList("/products");
+
+    await ensureProductFiltersOpen();
+
+    const pageSizeSelect = await screen.findByLabelText("表示件数", undefined, {
+      timeout: 8000
+    });
+
+    expect(
+      within(pageSizeSelect)
+        .getAllByRole("option")
+        .map((option) => option.textContent)
+    ).toEqual(["50件", "100件", "200件"]);
+
+    fireEvent.change(pageSizeSelect, { target: { value: "200" } });
+    fireEvent.click(screen.getByRole("button", { name: "絞り込む" }));
+
+    await waitFor(() => {
+      const locationSearch =
+        screen.getByTestId("location-probe").textContent ?? "";
+      const searchParams = new URLSearchParams(locationSearch);
+
+      expect(searchParams.get("pageSize")).toBe("200");
+      expect(searchParams.get("page")).toBeNull();
+    });
+
+    await waitFor(() => {
+      expect(getLatestProductCall()?.[1]).toEqual(
+        expect.objectContaining({
+          query: expect.objectContaining({
+            page: 1,
+            pageSize: 200
+          })
+        })
+      );
+    });
+  }, 10000);
+
   it("moves between pages with the pagination controls", async () => {
     renderProductList("/products?pageSize=1");
 
@@ -664,7 +777,7 @@ describe("ProductListPage", () => {
 
     fireEvent.click(screen.getByRole("listitem", { name: "Blue Ribbon" }));
     fireEvent.click(screen.getByRole("listitem", { name: "Sold Ribbon" }));
-    expect(screen.getByText("2 / 100件選択中")).toBeInTheDocument();
+    expect(screen.getByText("2件選択中")).toBeInTheDocument();
 
     fireEvent.click(
       screen.getByRole("button", { name: "選択した商品を更新" })
@@ -704,6 +817,54 @@ describe("ProductListPage", () => {
       )
     ).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  }, 10000);
+
+  it("selects every search result across pages for bulk status update", async () => {
+    renderProductList("/products?keyword=bulk-all");
+
+    await screen.findByText("All Product 001", undefined, { timeout: 8000 });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "ステータス一括更新" })
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "検索結果を全件選択" })
+    );
+
+    expect(
+      await screen.findByText("250件選択中", undefined, { timeout: 8000 })
+    ).toBeInTheDocument();
+
+    const selectAllCalls = apiClientMock.get.mock.calls.filter(
+      ([path, options]) =>
+        path === API_PATHS.products && options?.query?.pageSize === 200
+    );
+
+    expect(
+      selectAllCalls.map(([, options]) => options?.query?.page)
+    ).toEqual([1, 2]);
+  }, 10000);
+
+  it("allows selecting more than one hundred products for bulk status update", async () => {
+    renderProductList("/products?keyword=bulk-all");
+
+    await screen.findByText("All Product 001", undefined, { timeout: 8000 });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "ステータス一括更新" })
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "検索結果を全件選択" })
+    );
+
+    await screen.findByText("250件選択中", undefined, { timeout: 8000 });
+
+    expect(
+      screen.getByLabelText("All Product 001をステータス更新対象に選択")
+    ).toBeEnabled();
+    expect(
+      screen.getByLabelText("All Product 050をステータス更新対象に選択")
+    ).toBeChecked();
   }, 10000);
 
   it("requires a target status and a selection before bulk updating", async () => {

@@ -36,7 +36,7 @@ describe("shared schemas", () => {
     });
   });
 
-  it("normalizes bulk status update input and rejects out-of-range counts", () => {
+  it("normalizes bulk status update input and rejects empty selections", () => {
     expect(
       productBulkStatusUpdateInputSchema.parse({
         productIds: ["HM-000001", " HM-000001 ", "HM-000002"],
@@ -53,13 +53,23 @@ describe("shared schemas", () => {
         status: "marche"
       })
     ).toThrow();
+  });
 
-    expect(() =>
+  it("accepts bulk status update input beyond one hundred products", () => {
+    const productIds = Array.from(
+      { length: 250 },
+      (_, index) => `HM-${String(index + 1).padStart(6, "0")}`
+    );
+
+    expect(
       productBulkStatusUpdateInputSchema.parse({
-        productIds: Array.from({ length: 101 }, (_, index) => `HM-${index}`),
+        productIds,
         status: "marche"
       })
-    ).toThrow();
+    ).toEqual({
+      productIds,
+      status: "marche"
+    });
   });
 
   it("deduplicates tag ids and rejects more than 20 entries", () => {
@@ -108,6 +118,20 @@ describe("shared schemas", () => {
     });
   });
 
+  it("accepts every supported product sort field", () => {
+    for (const sortBy of [
+      "updatedAt",
+      "createdAt",
+      "name",
+      "price",
+      "productId"
+    ]) {
+      expect(productListQuerySchema.parse({ sortBy })).toEqual({ sortBy });
+    }
+
+    expect(() => productListQuerySchema.parse({ sortBy: "soldAt" })).toThrow();
+  });
+
   it("rejects query values outside supported boundaries", () => {
     expect(() =>
       productListQuerySchema.parse({
@@ -115,10 +139,14 @@ describe("shared schemas", () => {
       })
     ).toThrow();
 
+    expect(productListQuerySchema.parse({ pageSize: "200" })).toEqual({
+      pageSize: 200
+    });
+
     expect(() =>
       productListQuerySchema.parse({
         page: "0",
-        pageSize: "101"
+        pageSize: "201"
       })
     ).toThrow();
 

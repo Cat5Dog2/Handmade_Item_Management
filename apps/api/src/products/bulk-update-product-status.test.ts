@@ -25,24 +25,26 @@ function createTestDb(productSeeds: Record<string, ProductSeed>) {
 
   const setMock = vi.fn();
   const transaction = {
-    get: vi.fn(async (reference: unknown) => {
-      const productId = (reference as { productId: string }).productId;
-      const seed = productSeeds[productId];
+    getAll: vi.fn(async (...references: unknown[]) =>
+      references.map((reference) => {
+        const productId = (reference as { productId: string }).productId;
+        const seed = productSeeds[productId];
 
-      if (!seed) {
-        return createDocumentSnapshot(undefined, false);
-      }
+        if (!seed) {
+          return createDocumentSnapshot(undefined, false);
+        }
 
-      return createDocumentSnapshot({
-        isDeleted: seed.isDeleted ?? false,
-        productId,
-        soldAt: seed.soldAt ?? null,
-        soldCustomerId: seed.soldCustomerId ?? null,
-        soldCustomerNameSnapshot: seed.soldCustomerNameSnapshot ?? null,
-        status: seed.status,
-        updatedAt: createTimestamp("2026-04-18T08:00:00.000Z")
-      });
-    }),
+        return createDocumentSnapshot({
+          isDeleted: seed.isDeleted ?? false,
+          productId,
+          soldAt: seed.soldAt ?? null,
+          soldCustomerId: seed.soldCustomerId ?? null,
+          soldCustomerNameSnapshot: seed.soldCustomerNameSnapshot ?? null,
+          status: seed.status,
+          updatedAt: createTimestamp("2026-04-18T08:00:00.000Z")
+        });
+      })
+    ),
     set: setMock
   };
   const db = {
@@ -102,6 +104,38 @@ describe("bulkUpdateProductStatus", () => {
       status: "marche"
     });
     expect(payload.updatedAt).toBe(now);
+  });
+
+  it("updates more than one hundred products in a single call", async () => {
+    const now = createTimestamp("2026-04-18T12:00:00.000Z");
+    const productIds = Array.from(
+      { length: 150 },
+      (_, index) => `HM-${String(index + 1).padStart(6, "0")}`
+    );
+    const { db, setMock } = createTestDb(
+      Object.fromEntries(
+        productIds.map((productId) => [productId, { status: "marche" }])
+      )
+    );
+
+    await expect(
+      bulkUpdateProductStatus(
+        {
+          productIds,
+          status: "inStock"
+        },
+        {
+          db: db as never,
+          now: () => now as never
+        }
+      )
+    ).resolves.toMatchObject({
+      skippedProductIds: [],
+      status: "inStock",
+      updatedProductIds: productIds
+    });
+
+    expect(setMock).toHaveBeenCalledTimes(150);
   });
 
   it("sets soldAt only when moving to sold without an existing soldAt", async () => {

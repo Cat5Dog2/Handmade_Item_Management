@@ -105,16 +105,17 @@ function getCurrentPrimaryImageId(images?: ProductImageDocument[] | null) {
   return images?.find((image) => image.isPrimary)?.imageId ?? null;
 }
 
-// 既に商品へ紐づいている顧客はアーカイブ済みでも維持できる。利用可否の検証は新規・変更時のみ行う。
-async function getSoldCustomer(
+// 既に商品へ紐づいている顧客はアーカイブ済みでも維持し、販売時点の名前スナップショットを保持する。
+// 利用可否の検証とスナップショットの更新は、顧客を新規設定・変更した場合のみ行う。
+async function resolveSoldCustomerNameSnapshot(
   transaction: FirestoreTransactionLike,
   db: Firestore,
   soldCustomerId: string,
-  currentSoldCustomerId: string | null
+  product: ProductDocument
 ) {
   const customerReference = db.collection("customers").doc(soldCustomerId);
 
-  if (soldCustomerId === currentSoldCustomerId) {
+  if (soldCustomerId === (product.soldCustomerId ?? null)) {
     const customerSnapshot = await assertDocumentExists(
       transaction,
       customerReference,
@@ -124,11 +125,12 @@ async function getSoldCustomer(
         message: "指定した顧客が見つかりません。顧客を選び直してください。"
       }
     );
+    const customer = customerSnapshot.data() as CustomerAvailabilityDocument;
 
-    return customerSnapshot.data() as CustomerAvailabilityDocument;
+    return product.soldCustomerNameSnapshot ?? customer.name;
   }
 
-  return getAvailableCustomer(transaction, customerReference, {
+  const customer = await getAvailableCustomer(transaction, customerReference, {
     archivedDetailMessage: "アーカイブ済み顧客は指定できません。",
     archivedMessage:
       "選択した顧客は現在利用できません。別の顧客を選び直してください。",
@@ -136,6 +138,8 @@ async function getSoldCustomer(
     notFoundDetailMessage: "指定した顧客が見つかりません。",
     notFoundMessage: "指定した顧客が見つかりません。顧客を選び直してください。"
   });
+
+  return customer.name;
 }
 
 function areStringArraysEqual(left: string[], right: string[]) {
@@ -282,14 +286,12 @@ export async function updateProduct(
       parsedInput.data.status === "sold" ? parsedInput.data.soldCustomerId : null;
     const soldCustomerNameSnapshot =
       parsedInput.data.status === "sold" && soldCustomerId
-        ? (
-            await getSoldCustomer(
-              typedTransaction,
-              db,
-              soldCustomerId,
-              product.soldCustomerId ?? null
-            )
-          ).name
+        ? await resolveSoldCustomerNameSnapshot(
+            typedTransaction,
+            db,
+            soldCustomerId,
+            product
+          )
         : null;
 
     typedTransaction.set(productReference, {

@@ -627,7 +627,8 @@ Firebase Authentication による本人認証成功後、`operationLogs` に `LO
 - `status=sold` かつ `soldCustomerId` 指定時は、存在する未アーカイブ顧客のみ設定可とする
 - ただし、既に商品へ紐づいている顧客と同一の `soldCustomerId` を指定する場合は、その顧客がアーカイブ済みでも紐付けを維持して更新できる(検証は新規設定・変更時のみ)
 - `status=sold` かつ `soldCustomerId=null` の場合は顧客未設定の販売済として扱う
-- `soldCustomerId` 指定時は `soldCustomerNameSnapshot` を保存時に更新する
+- `soldCustomerId` を新規設定または変更した場合は、保存時点の顧客名で `soldCustomerNameSnapshot` を更新する
+- 既に紐づいている顧客と同一の `soldCustomerId` を指定した場合は、販売時点の `soldCustomerNameSnapshot` を維持する（未設定の場合のみ現在の顧客名で補完する）
 - `sold` から他ステータスへ戻す場合は `soldAt=null`、`soldCustomerId=null`、`soldCustomerNameSnapshot=null` とする
 - `updatedAt` は保存成功時に必ず更新する
 - `primaryImageId` は対象商品の `images[].imageId` のいずれか、または `null` のみ指定可とする

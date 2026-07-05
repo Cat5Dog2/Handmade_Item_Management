@@ -360,6 +360,7 @@ flowchart LR
 - 販売済表示/非表示切替
 - 新規登録ボタン
 - まとめて印刷ボタン
+- ステータス一括更新ボタン
 
 ### 基本動作
 
@@ -378,6 +379,9 @@ flowchart LR
 - 検索結果が0件の場合は0件メッセージと条件クリア導線を表示する
 - 通信失敗時は直前条件を保持したまま再試行できるようにする
 - まとめて印刷では商品一覧上で異なる商品を1〜30件選択し、選択した商品のQRコードをA4縦向き、3列×10行、1面あたり横6.5cm×縦2.5cmで印刷する
+- ステータス一括更新では商品一覧上で商品を1〜100件選択し、選択した商品のステータスを1つの変更先ステータスへ一括変更する
+- ステータス一括更新の実行前に確認ダイアログを表示し、販売済から他ステータスへ戻す商品が含まれる場合は販売日時解除の警告を併記する
+- 一括更新時、変更先と同じステータスの商品は更新せず変更なしとして扱う
 
 ## 6.4 商品詳細画面
 
@@ -1093,6 +1097,7 @@ MVPでは以下の観点でインデックスを整備する。
 | Products | GET | `/api/products/:productId` | 商品詳細取得 |
 | Products | PUT | `/api/products/:productId` | 商品更新 |
 | Products | DELETE | `/api/products/:productId` | 商品論理削除 |
+| Products | PATCH | `/api/products/status` | 商品ステータス一括更新 |
 | Product Images | POST | `/api/products/:productId/images` | 画像追加 |
 | Product Images | PUT | `/api/products/:productId/images/:imageId` | 画像差し替え |
 | Product Images | DELETE | `/api/products/:productId/images/:imageId` | 画像削除 |

@@ -9,6 +9,7 @@ describe("writeOperationLog", () => {
     expect(OPERATION_LOG_EVENT_TYPES).toEqual([
       "LOGIN",
       "PRODUCT_UPDATED",
+      "PRODUCT_STATUS_BULK_UPDATED",
       "PRODUCT_DELETED",
       "CUSTOMER_UPDATED",
       "CUSTOMER_ARCHIVED",

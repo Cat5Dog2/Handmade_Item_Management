@@ -1,5 +1,6 @@
 import type {
   CategoryListData,
+  ProductBulkStatusUpdateData,
   ProductListData,
   ProductListItem,
   ProductListMeta,
@@ -12,11 +13,17 @@ import type {
 } from "@handmade/shared";
 import {
   API_PATHS,
+  MAX_PRODUCT_BULK_STATUS_UPDATE_COUNT,
   PRODUCT_STATUS_LABELS,
   PRODUCT_STATUSES,
   productListQuerySchema
 } from "@handmade/shared";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient
+} from "@tanstack/react-query";
 import { toString as generateQRCodeSvg } from "qrcode";
 import {
   useEffect,
@@ -69,8 +76,22 @@ interface ProductQrPrintItem {
   qrCodeValue: string;
 }
 
+interface ProductStatusUpdateItem {
+  name: string;
+  productId: string;
+  status: ProductStatus;
+}
+
 const DEFAULT_PAGE_SIZE = 50;
 const BULK_QR_PRINT_LIMIT = 30;
+const BULK_STATUS_UPDATE_LIMIT = MAX_PRODUCT_BULK_STATUS_UPDATE_COUNT;
+const BULK_STATUS_SOLD_ROLLBACK_WARNING =
+  "販売済からステータスを戻すと販売日時が解除されます。";
+const BULK_STATUS_NO_TARGET_MESSAGE = "変更先のステータスを選択してください。";
+const BULK_STATUS_NO_SELECTION_MESSAGE =
+  "ステータスを変更する商品を1件以上選択してください。";
+const BULK_STATUS_UPDATE_FAILED_MESSAGE =
+  "ステータスの一括更新に失敗しました。再度お試しください。";
 const BULK_PRINT_SCROLL_GAP_PX = 12;
 const DEFAULT_QUERY: Required<
   Pick<
@@ -347,6 +368,7 @@ function getBulkPrintToolbarStickyTop() {
 
 export function ProductListPage() {
   const apiClient = useApiClient();
+  const queryClient = useQueryClient();
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -368,6 +390,14 @@ export function ProductListPage() {
     Record<string, string>
   >({});
   const [hasBulkPrintQrError, setHasBulkPrintQrError] = useState(false);
+  const [isBulkStatusMode, setIsBulkStatusMode] = useState(false);
+  const [selectedStatusProducts, setSelectedStatusProducts] = useState<
+    ProductStatusUpdateItem[]
+  >([]);
+  const [bulkStatusTarget, setBulkStatusTarget] = useState<ProductStatus | "">(
+    ""
+  );
+  const [isBulkStatusConfirmOpen, setIsBulkStatusConfirmOpen] = useState(false);
   const [isFilterPanelOpen, setIsFilterPanelOpen] = useState(
     () =>
       hasAppliedProductFilters(currentQuery) ||
@@ -379,6 +409,7 @@ export function ProductListPage() {
   );
   const bulkPrintToolbarRef = useRef<HTMLDivElement | null>(null);
   const previousIncludeSoldRef = useRef(DEFAULT_FILTER_STATE.includeSold);
+  const isSelectionMode = isBulkPrintMode || isBulkStatusMode;
 
   useEffect(() => {
     setDraftFilters(toFilterState(currentQuery));
@@ -439,7 +470,7 @@ export function ProductListPage() {
   }, [selectedPrintProducts]);
 
   useEffect(() => {
-    if (!isBulkPrintMode) {
+    if (!isSelectionMode) {
       return;
     }
 
@@ -453,10 +484,10 @@ export function ProductListPage() {
     return () => {
       window.removeEventListener("resize", updateBulkPrintToolbarStickyTop);
     };
-  }, [isBulkPrintMode]);
+  }, [isSelectionMode]);
 
   useEffect(() => {
-    if (!isBulkPrintMode || bulkPrintScrollRequest === 0) {
+    if (!isSelectionMode || bulkPrintScrollRequest === 0) {
       return;
     }
 
@@ -480,7 +511,7 @@ export function ProductListPage() {
     return () => {
       window.cancelAnimationFrame(animationFrameId);
     };
-  }, [bulkPrintScrollRequest, isBulkPrintMode]);
+  }, [bulkPrintScrollRequest, isSelectionMode]);
 
   const categoriesQuery = useQuery({
     queryKey: queryKeys.categories.list,
@@ -615,8 +646,16 @@ export function ProductListPage() {
     });
   };
 
+  const stopBulkStatusModeState = () => {
+    setIsBulkStatusMode(false);
+    setSelectedStatusProducts([]);
+    setBulkStatusTarget("");
+    setIsBulkStatusConfirmOpen(false);
+  };
+
   const startBulkPrintMode = () => {
     setNotice(null);
+    stopBulkStatusModeState();
     setBulkPrintToolbarStickyTop(getBulkPrintToolbarStickyTop());
     setIsBulkPrintMode(true);
     setBulkPrintScrollRequest((current) => current + 1);
@@ -626,6 +665,153 @@ export function ProductListPage() {
     setNotice(null);
     setIsBulkPrintMode(false);
     setSelectedPrintProducts([]);
+  };
+
+  const bulkStatusMutation = useMutation({
+    mutationFn: async (input: {
+      productIds: string[];
+      status: ProductStatus;
+    }) => {
+      const response = await apiClient.patch<ProductBulkStatusUpdateData>(
+        API_PATHS.productsStatus,
+        {
+          body: input
+        }
+      );
+
+      return response.data;
+    },
+    onSuccess: (data) => {
+      const statusLabel = PRODUCT_STATUS_LABELS[data.status];
+      const updatedCount = data.updatedProductIds.length;
+      const skippedCount = data.skippedProductIds.length;
+      const message =
+        updatedCount === 0
+          ? `選択した商品はすべて「${statusLabel}」のため変更はありません。`
+          : skippedCount > 0
+            ? `${updatedCount}件のステータスを「${statusLabel}」に更新しました。（${skippedCount}件は変更なし）`
+            : `${updatedCount}件のステータスを「${statusLabel}」に更新しました。`;
+
+      stopBulkStatusModeState();
+      setNotice({ message, type: "success" });
+      void queryClient.invalidateQueries({ queryKey: ["products"] });
+      void queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      void queryClient.invalidateQueries({ queryKey: ["customers"] });
+    },
+    onError: (error) => {
+      setIsBulkStatusConfirmOpen(false);
+      setNotice({
+        message: getApiErrorDisplayMessage(error, {
+          fallbackMessage: BULK_STATUS_UPDATE_FAILED_MESSAGE
+        }),
+        type: "error"
+      });
+    }
+  });
+
+  const startBulkStatusMode = () => {
+    setNotice(null);
+    setIsBulkPrintMode(false);
+    setSelectedPrintProducts([]);
+    setBulkPrintToolbarStickyTop(getBulkPrintToolbarStickyTop());
+    setIsBulkStatusMode(true);
+    setBulkPrintScrollRequest((current) => current + 1);
+  };
+
+  const stopBulkStatusMode = () => {
+    setNotice(null);
+    stopBulkStatusModeState();
+  };
+
+  const clearBulkStatusSelection = () => {
+    setNotice(null);
+    setSelectedStatusProducts([]);
+  };
+
+  const toggleStatusProduct = (
+    product: ProductListItem,
+    isSelected: boolean
+  ) => {
+    setNotice(null);
+    setSelectedStatusProducts((current) => {
+      if (!isSelected) {
+        return current.filter((item) => item.productId !== product.productId);
+      }
+
+      if (current.some((item) => item.productId === product.productId)) {
+        return current;
+      }
+
+      if (current.length >= BULK_STATUS_UPDATE_LIMIT) {
+        return current;
+      }
+
+      return [
+        ...current,
+        {
+          name: product.name,
+          productId: product.productId,
+          status: product.status
+        }
+      ];
+    });
+  };
+
+  const selectAllVisibleStatusProducts = () => {
+    setNotice(null);
+    setSelectedStatusProducts((current) => {
+      const next = [...current];
+
+      for (const product of productItems) {
+        if (next.length >= BULK_STATUS_UPDATE_LIMIT) {
+          break;
+        }
+
+        if (next.some((item) => item.productId === product.productId)) {
+          continue;
+        }
+
+        next.push({
+          name: product.name,
+          productId: product.productId,
+          status: product.status
+        });
+      }
+
+      return next;
+    });
+  };
+
+  const requestBulkStatusUpdate = () => {
+    if (!bulkStatusTarget) {
+      setNotice({
+        message: BULK_STATUS_NO_TARGET_MESSAGE,
+        type: "error"
+      });
+      return;
+    }
+
+    if (selectedStatusProducts.length === 0) {
+      setNotice({
+        message: BULK_STATUS_NO_SELECTION_MESSAGE,
+        type: "error"
+      });
+      return;
+    }
+
+    setNotice(null);
+    setIsBulkStatusConfirmOpen(true);
+  };
+
+  const handleBulkStatusConfirm = () => {
+    if (!bulkStatusTarget) {
+      return;
+    }
+
+    bulkStatusMutation.mutate({
+      productIds: selectedStatusProducts.map((item) => item.productId),
+      status: bulkStatusTarget
+    });
   };
 
   const clearBulkPrintSelection = () => {
@@ -753,6 +939,13 @@ export function ProductListPage() {
     selectedPrintProducts.every((product) =>
       Boolean(bulkPrintQrSvgs[product.productId])
     );
+  const selectedStatusCount = selectedStatusProducts.length;
+  const canSelectMoreStatusProducts =
+    selectedStatusCount < BULK_STATUS_UPDATE_LIMIT;
+  const hasSoldRollbackSelection =
+    bulkStatusTarget !== "" &&
+    bulkStatusTarget !== "sold" &&
+    selectedStatusProducts.some((item) => item.status === "sold");
 
   return (
     <section
@@ -775,6 +968,13 @@ export function ProductListPage() {
               onClick={startBulkPrintMode}
             >
               まとめて印刷
+            </button>
+            <button
+              className="secondary-button"
+              type="button"
+              onClick={startBulkStatusMode}
+            >
+              ステータス一括更新
             </button>
             <Link className="primary-button button-link" to="/products/new">
               商品登録
@@ -1140,6 +1340,90 @@ export function ProductListPage() {
           </div>
         ) : null}
 
+        {isBulkStatusMode ? (
+          <div
+            ref={bulkPrintToolbarRef}
+            className="management-card product-list-print-toolbar product-list-status-toolbar"
+            style={{ top: bulkPrintToolbarStickyTop }}
+          >
+            <div>
+              <h3 className="product-list-print-toolbar__title">
+                ステータス一括更新
+              </h3>
+              <p className="management-form__hint">
+                変更先ステータスを選び、更新する商品を1〜
+                {BULK_STATUS_UPDATE_LIMIT}件選択してください。
+              </p>
+              <div className="auth-field product-list-status-toolbar__target">
+                <label
+                  className="auth-field__label"
+                  htmlFor="bulk-status-target"
+                >
+                  変更先ステータス
+                </label>
+                <select
+                  id="bulk-status-target"
+                  className="auth-field__input"
+                  value={bulkStatusTarget}
+                  onChange={(event) =>
+                    setBulkStatusTarget(
+                      event.target.value as ProductStatus | ""
+                    )
+                  }
+                >
+                  <option value="">選択してください</option>
+                  {PRODUCT_STATUSES.map((status) => (
+                    <option key={status} value={status}>
+                      {PRODUCT_STATUS_LABELS[status]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <p className="product-list-print-toolbar__status" role="status">
+                {selectedStatusCount} / {BULK_STATUS_UPDATE_LIMIT}件選択中
+              </p>
+            </div>
+            <div className="management-card__actions product-list-status-toolbar__actions">
+              <button
+                className="primary-button"
+                disabled={bulkStatusMutation.isPending}
+                type="button"
+                onClick={requestBulkStatusUpdate}
+              >
+                選択した商品を更新
+              </button>
+              <button
+                className="secondary-button"
+                disabled={
+                  productItems.length === 0 || bulkStatusMutation.isPending
+                }
+                type="button"
+                onClick={selectAllVisibleStatusProducts}
+              >
+                表示中を全選択
+              </button>
+              <button
+                className="secondary-button"
+                disabled={
+                  selectedStatusCount === 0 || bulkStatusMutation.isPending
+                }
+                type="button"
+                onClick={clearBulkStatusSelection}
+              >
+                選択解除
+              </button>
+              <button
+                className="secondary-button"
+                disabled={bulkStatusMutation.isPending}
+                type="button"
+                onClick={stopBulkStatusMode}
+              >
+                終了
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         {productItems.length === 0 ? (
           <ScreenEmptyState message="条件に合う商品が見つかりませんでした。">
             <div className="management-form__actions">
@@ -1162,28 +1446,42 @@ export function ProductListPage() {
                 const isPrintSelected = selectedPrintProducts.some(
                   (item) => item.productId === product.productId
                 );
+                const isStatusSelected = selectedStatusProducts.some(
+                  (item) => item.productId === product.productId
+                );
 
-                if (isBulkPrintMode) {
+                if (isSelectionMode) {
+                  const isSelected = isBulkPrintMode
+                    ? isPrintSelected
+                    : isStatusSelected;
+                  const isSelectDisabled = isBulkPrintMode
+                    ? !isPrintSelected && !canSelectMorePrintProducts
+                    : !isStatusSelected && !canSelectMoreStatusProducts;
+                  const selectAriaLabel = isBulkPrintMode
+                    ? `${product.name}を印刷対象に選択`
+                    : `${product.name}をステータス更新対象に選択`;
+                  const toggleSelection = isBulkPrintMode
+                    ? togglePrintProduct
+                    : toggleStatusProduct;
+
                   return (
                     <label
                       key={product.productId}
                       aria-labelledby={`product-name-${product.productId}`}
                       className={`product-list-card product-list-card--selectable${
-                        isPrintSelected ? " product-list-card--selected" : ""
+                        isSelected ? " product-list-card--selected" : ""
                       }`}
                       role="listitem"
                     >
                       <span className="product-list-card__select">
                         <input
-                          aria-label={`${product.name}を印刷対象に選択`}
-                          checked={isPrintSelected}
+                          aria-label={selectAriaLabel}
+                          checked={isSelected}
                           className="product-list-card__select-input"
-                          disabled={
-                            !isPrintSelected && !canSelectMorePrintProducts
-                          }
+                          disabled={isSelectDisabled}
                           type="checkbox"
                           onChange={(event) =>
-                            togglePrintProduct(
+                            toggleSelection(
                               product,
                               event.currentTarget.checked
                             )
@@ -1262,6 +1560,45 @@ export function ProductListPage() {
             );
           })}
         </aside>
+      ) : null}
+
+      {isBulkStatusConfirmOpen && bulkStatusTarget ? (
+        <div className="app-dialog__backdrop" role="presentation">
+          <section
+            aria-labelledby="bulk-status-confirm-title"
+            aria-modal="true"
+            className="app-dialog"
+            role="dialog"
+          >
+            <h2 id="bulk-status-confirm-title">ステータス一括更新確認</h2>
+            <p className="app-dialog__summary">
+              {`選択した${selectedStatusCount}件を「${PRODUCT_STATUS_LABELS[bulkStatusTarget]}」に更新します。よろしいですか？`}
+            </p>
+            {hasSoldRollbackSelection ? (
+              <p className="app-dialog__summary">
+                {BULK_STATUS_SOLD_ROLLBACK_WARNING}
+              </p>
+            ) : null}
+            <div className="app-dialog__actions">
+              <button
+                className="secondary-button"
+                disabled={bulkStatusMutation.isPending}
+                type="button"
+                onClick={() => setIsBulkStatusConfirmOpen(false)}
+              >
+                キャンセル
+              </button>
+              <button
+                className="primary-button"
+                disabled={bulkStatusMutation.isPending}
+                type="button"
+                onClick={handleBulkStatusConfirm}
+              >
+                更新する
+              </button>
+            </div>
+          </section>
+        </div>
       ) : null}
     </section>
   );

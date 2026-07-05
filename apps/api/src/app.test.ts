@@ -166,7 +166,8 @@ describe("createApp", () => {
 
     expect(response.status).toBe(404);
     expect(response.body).toEqual({
-      message: "Not Found"
+      code: "NOT_FOUND",
+      message: "対象のAPIが見つかりません。"
     });
   });
 

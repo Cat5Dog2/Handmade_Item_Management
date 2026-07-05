@@ -12,7 +12,7 @@ MVPで対象とするAPIは以下とする。
 - ヘルスチェック（運用確認用）
 - ログイン成功記録（認証監査用）
 - ダッシュボード
-- 商品一覧 / 登録 / 詳細 / 更新 / 論理削除
+- 商品一覧 / 登録 / 詳細 / 更新 / 論理削除 / ステータス一括更新
 - 商品画像追加 / 差し替え / 削除
 - タスク一覧 / 登録 / 更新 / 完了切替 / 削除
 - カテゴリ一覧 / 登録 / 更新 / 削除
@@ -196,6 +196,7 @@ APIで扱う文字列入力には以下の共通ルールを適用する。個�
 | `IMAGE_NOT_FOUND` | 404 | 画像が存在しない |
 | `INVALID_STATUS_FOR_QR_SELL` | 400 | QR販売更新不可ステータス |
 | `ALREADY_SOLD` | 400 | 既に販売済 |
+| `NOT_FOUND` | 404 | 未定義のAPIパスへのアクセス |
 | `INTERNAL_ERROR` | 500 | 想定外障害 |
 
 ---
@@ -276,6 +277,7 @@ Firebase Authentication による本人認証成功後、`operationLogs` に `LO
 | Products | GET | `/api/products/:productId` | 200 OK | 商品詳細取得 |
 | Products | PUT | `/api/products/:productId` | 200 OK | 商品更新 |
 | Products | DELETE | `/api/products/:productId` | 200 OK | 商品論理削除 |
+| Products | PATCH | `/api/products/status` | 200 OK | 商品ステータス一括更新 |
 | Product Images | POST | `/api/products/:productId/images` | 201 Created | 商品画像追加 |
 | Product Images | PUT | `/api/products/:productId/images/:imageId` | 200 OK | 商品画像差し替え |
 | Product Images | DELETE | `/api/products/:productId/images/:imageId` | 200 OK | 商品画像削除 |
@@ -465,7 +467,7 @@ Firebase Authentication による本人認証成功後、`operationLogs` に `LO
 | `description` | string | 任意 | 最大2000文字、改行可 |
 | `price` | number | 必須 | 0以上の整数 |
 | `categoryId` | string | 必須 | カテゴリID |
-| `tagIds` | string[] | 任意 | タグID配列 |
+| `tagIds` | string[] | 任意 | タグID配列。最大20個、重複IDは保存前に除去 |
 | `status` | string | 必須 | ステータス内部コード |
 | `isCustomOrder` | boolean | 任意 | 特注フラグ。未指定時は `false` |
 | `isLimitedStock` | boolean | 任意 | 在庫限りフラグ。未指定時は `false` |
@@ -596,7 +598,7 @@ Firebase Authentication による本人認証成功後、`operationLogs` に `LO
 | `description` | string | 必須 | 未設定にする場合は空文字。最大2000文字、改行可 |
 | `price` | number | 必須 | 0以上整数 |
 | `categoryId` | string | 必須 | カテゴリID |
-| `tagIds` | string[] | 必須 | 未設定にする場合は `[]` |
+| `tagIds` | string[] | 必須 | 未設定にする場合は `[]`。最大20個、重複IDは保存前に除去 |
 | `status` | string | 必須 | ステータス内部コード |
 | `isCustomOrder` | boolean | 任意 | 特注フラグ。未指定時は `false` |
 | `isLimitedStock` | boolean | 任意 | 在庫限りフラグ。未指定時は `false` |
@@ -623,8 +625,10 @@ Firebase Authentication による本人認証成功後、`operationLogs` に `LO
 - `status` を `sold` に変更した場合、既存 `soldAt` 未設定時のみ現在時刻を設定する
 - 既に `sold` の場合は `soldAt` を上書きしない
 - `status=sold` かつ `soldCustomerId` 指定時は、存在する未アーカイブ顧客のみ設定可とする
+- ただし、既に商品へ紐づいている顧客と同一の `soldCustomerId` を指定する場合は、その顧客がアーカイブ済みでも紐付けを維持して更新できる(検証は新規設定・変更時のみ)
 - `status=sold` かつ `soldCustomerId=null` の場合は顧客未設定の販売済として扱う
-- `soldCustomerId` 指定時は `soldCustomerNameSnapshot` を保存時に更新する
+- `soldCustomerId` を新規設定または変更した場合は、保存時点の顧客名で `soldCustomerNameSnapshot` を更新する
+- 既に紐づいている顧客と同一の `soldCustomerId` を指定した場合は、販売時点の `soldCustomerNameSnapshot` を維持する（未設定の場合のみ現在の顧客名で補完する）
 - `sold` から他ステータスへ戻す場合は `soldAt=null`、`soldCustomerId=null`、`soldCustomerNameSnapshot=null` とする
 - `updatedAt` は保存成功時に必ず更新する
 - `primaryImageId` は対象商品の `images[].imageId` のいずれか、または `null` のみ指定可とする
@@ -681,6 +685,60 @@ Firebase Authentication による本人認証成功後、`operationLogs` に `LO
 ### 主なエラー
 - `PRODUCT_NOT_FOUND`
 - `PRODUCT_DELETED`
+
+---
+
+## 7.6 PATCH /api/products/status
+
+### 概要
+複数商品のステータスを1つの変更先ステータスへ一括更新する。
+
+### 認証
+必須
+
+### 正常時HTTPステータス
+`200 OK`
+
+### リクエストボディ
+| 項目 | 型 | 必須 | 説明 |
+|---|---|---|---|
+| `productIds` | string[] | 必須 | 対象商品ID配列。1〜100件、重複IDは除去 |
+| `status` | string | 必須 | 変更先ステータス内部コード |
+
+### リクエスト例
+```json
+{
+  "productIds": ["HM-000001", "HM-000002"],
+  "status": "marche"
+}
+```
+
+### 業務ルール
+- 全対象商品をトランザクションで検証・更新し、全件成功または全件失敗とする
+- 対象に未存在商品が含まれる場合は `PRODUCT_NOT_FOUND`、論理削除済み商品が含まれる場合は `PRODUCT_DELETED` とし、全件更新しない
+- 変更先と同じステータスの商品は更新せず、`skippedProductIds` として返す（`updatedAt` も維持する）
+- `status=sold` へ変更する場合、既存 `soldAt` 未設定時のみ現在時刻を設定する。顧客の紐付けは行わない
+- `sold` から他ステータスへ戻す場合は `soldAt=null`、`soldCustomerId=null`、`soldCustomerNameSnapshot=null` とする
+- 更新対象商品の `updatedAt` を現在時刻で更新する
+- 成功時は `operationLogs` に `eventType=PRODUCT_STATUS_BULK_UPDATED`, `targetId=null`, `summary=商品ステータスを一括更新しました`, `detail.status`, `detail.updatedProductIds`, `detail.skippedProductIds` を記録する
+
+### レスポンス
+```json
+{
+  "data": {
+    "status": "marche",
+    "updatedProductIds": ["HM-000001"],
+    "skippedProductIds": ["HM-000002"],
+    "updatedAt": "2026-03-20T09:30:00Z"
+  }
+}
+```
+
+### 主なエラー
+- `VALIDATION_ERROR`（400）
+- `PRODUCT_NOT_FOUND`（404）
+- `PRODUCT_DELETED`（404）
+- `INTERNAL_ERROR`（500）
 
 ---
 
@@ -1750,6 +1808,8 @@ QRコード読取値から商品を特定し、販売済更新可否を返す。
 | 価格 | 必須、0以上整数、小数不可 |
 | カテゴリ名 | 必須、最大50文字、同名不可 |
 | タグ名 | 必須、最大50文字、同名不可 |
+| 商品のタグ指定 | 最大20個、重複IDは保存前に除去 |
+| ステータス一括更新の商品指定 | 1〜100件、重複IDは除去 |
 | タスク名 | 必須、最大100文字、空白のみ不可 |
 | タスク内容 | 最大2000文字 |
 | 顧客名 | 必須、最大100文字、空白のみ不可、改行不可 |

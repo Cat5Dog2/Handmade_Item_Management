@@ -72,6 +72,17 @@ const identifierSchema = normalizedSingleLineStringSchema.pipe(
   z.string().min(1)
 );
 
+export const MAX_PRODUCT_TAG_COUNT = 20;
+
+// 重複IDは保存前に除去する。上限は正規化前の件数で判定する。
+const tagIdsSchema = z
+  .array(identifierSchema)
+  .max(
+    MAX_PRODUCT_TAG_COUNT,
+    `タグは最大${MAX_PRODUCT_TAG_COUNT}個まで指定できます。`
+  )
+  .transform((tagIds) => [...new Set(tagIds)]);
+
 const optionalIdentifierSchema = z.preprocess(
   emptyBlankSingleLineStringToUndefined,
   identifierSchema.optional()
@@ -247,7 +258,7 @@ export const productCreateInputSchema = z.object({
   description: optionalMultilineTextSchema(2000),
   price: nonNegativeIntegerSchema,
   categoryId: identifierSchema,
-  tagIds: z.array(identifierSchema).optional(),
+  tagIds: tagIdsSchema.optional(),
   status: productStatusSchema,
   isCustomOrder: optionalBooleanSchema,
   isLimitedStock: optionalBooleanSchema
@@ -258,12 +269,26 @@ export const productUpdateInputSchema = z.object({
   description: requiredMultilineTextSchema(2000),
   price: nonNegativeIntegerSchema,
   categoryId: identifierSchema,
-  tagIds: z.array(identifierSchema),
+  tagIds: tagIdsSchema,
   status: productStatusSchema,
   isCustomOrder: optionalBooleanSchema,
   isLimitedStock: optionalBooleanSchema,
   primaryImageId: nullableIdentifierSchema,
   soldCustomerId: nullableIdentifierSchema
+});
+
+export const MAX_PRODUCT_BULK_STATUS_UPDATE_COUNT = 100;
+
+export const productBulkStatusUpdateInputSchema = z.object({
+  productIds: z
+    .array(identifierSchema)
+    .min(1, "ステータスを変更する商品を1件以上指定してください。")
+    .max(
+      MAX_PRODUCT_BULK_STATUS_UPDATE_COUNT,
+      `一括更新できる商品は最大${MAX_PRODUCT_BULK_STATUS_UPDATE_COUNT}件です。`
+    )
+    .transform((productIds) => [...new Set(productIds)]),
+  status: productStatusSchema
 });
 
 export const taskListQuerySchema = z.object({

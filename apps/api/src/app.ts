@@ -82,7 +82,8 @@ export function createApp(options: CreateAppOptions = {}) {
 
   app.use((_request, response) => {
     response.status(404).json({
-      message: "Not Found"
+      code: "NOT_FOUND",
+      message: "対象のAPIが見つかりません。"
     });
   });
 

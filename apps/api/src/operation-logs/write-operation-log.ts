@@ -6,6 +6,7 @@ import { getFirestoreDb } from "../firebase/firebase-admin";
 export const OPERATION_LOG_EVENT_TYPES = [
   "LOGIN",
   "PRODUCT_UPDATED",
+  "PRODUCT_STATUS_BULK_UPDATED",
   "PRODUCT_DELETED",
   "CUSTOMER_UPDATED",
   "CUSTOMER_ARCHIVED",

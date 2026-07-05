@@ -235,13 +235,15 @@ Codex が迷わないよう、少なくとも以下の script を用意してい
 ### 7.2 ステータス内部コード
 
 ```text
-beforeProduction
 inProduction
 completed
-onDisplay
+consignmentSale
+marche
 inStock
 sold
 ```
+
+旧コード(`beforeProduction` / `onDisplay`)は廃止済みです。既存データは読み取り時に `inProduction` / `consignmentSale` へ正規化され、`npm run migrate:product-statuses` で恒久移行できます(詳細は `docs/deployment.md`)。
 
 ### 7.3 商品ID
 
@@ -274,12 +276,16 @@ products/{productId}/thumb/{imageId}.webp
 
 ### 7.5 QR販売済更新
 
-- `onDisplay` または `inStock` の商品のみ対象
+- `consignmentSale` / `marche` / `inStock` の商品のみ対象
 - `sold` は重複更新しない
-- `beforeProduction` / `inProduction` / `completed` は QR で販売済更新しない
+- `inProduction` / `completed` は QR で販売済更新しない
 - 対象外はエラーメッセージまたは警告メッセージを表示する
 
 ## 8. 想定API一覧
+
+### Health
+
+- `GET /api/health`(認証不要、運用確認用)
 
 ### Auth
 
@@ -296,6 +302,7 @@ products/{productId}/thumb/{imageId}.webp
 - `GET /api/products/:productId`
 - `PUT /api/products/:productId`
 - `DELETE /api/products/:productId`
+- `PATCH /api/products/status`
 - `POST /api/products/:productId/images`
 - `PUT /api/products/:productId/images/:imageId`
 - `DELETE /api/products/:productId/images/:imageId`
@@ -398,35 +405,20 @@ npm run test
 - 画像URLは期限切れを前提に再取得導線を持たせる
 - 単独利用を担保するため、API では Firebase 認証に加えて `APP_OWNER_EMAIL` の一致確認を行う
 
-## 12. まず作るべきもの
+## 12. 実装状況
 
-実装開始時は、次の順で着手するのが安全です。
+MVP の業務機能は実装済みです。現在のリポジトリには次が含まれます。
 
-1. モノレポ基盤
-2. TypeScript / ESLint / Vitest 基盤
-3. Firebase 初期化
-4. 認証ガード
-5. shared 型 / schema / 定数
-6. API 基盤
-7. Firestore access 層
-8. 商品API
-9. 商品一覧 / 詳細 / 登録 / 編集画面
-10. 画像API / タスクAPI / カテゴリ / タグ / QR / ダッシュボード
+- `packages/shared`: 型 / Zod schema / 定数 / 正規化ユーティリティ
+- `apps/api`: Express API 一式(商品 / 画像 / タスク / カテゴリ / タグ / 顧客 / QR / ダッシュボード / 操作ログ)
+- `apps/web`: React 画面一式(PWA 対応、デモ用ゲストログイン対応)
+- `firebase/`: Firestore / Storage ルールとインデックス
+- `scripts/deploy` / `cloudbuild.yaml`: Cloud Build による stg / 本番デプロイ(詳細は `docs/deployment.md`)
+- デモデータ投入 / リセット用スクリプト(`npm run seed:demo:*` / `npm run reset:demo-seed:*`)
 
-## 13. 現在含まれている基盤ファイル
+機能追加・変更時は `AGENTS.md` の作業ルールと `docs/` の設計書群を正本として参照してください。
 
-次があるため、Codex が実装を始めやすい状態になっています。
-
-- ルート `package.json`
-- `apps/web/package.json`
-- `apps/api/package.json`
-- `packages/shared/package.json`
-- `tsconfig.base.json`
-- `apps/web/tsconfig.json`
-- `apps/api/tsconfig.json`
-- 必要なら `vite.config.ts` とローカル `/api` 接続用設定
-
-## 14. ライセンス / 運用メモ
+## 13. ライセンス / 運用メモ
 
 この README は実装着手用の運用ドキュメントです。  
 仕様変更時は README 単体ではなく、必ず設計書群と `AGENTS.md` を合わせて更新してください。

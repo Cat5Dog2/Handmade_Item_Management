@@ -134,6 +134,18 @@ export interface ProductUpdateData {
   updatedAt: IsoDateTimeString;
 }
 
+export interface ProductBulkStatusUpdateInput {
+  productIds: string[];
+  status: ProductStatus;
+}
+
+export interface ProductBulkStatusUpdateData {
+  status: ProductStatus;
+  updatedProductIds: string[];
+  skippedProductIds: string[];
+  updatedAt: IsoDateTimeString;
+}
+
 export interface ProductDeleteData {
   productId: string;
   deletedAt: IsoDateTimeString;

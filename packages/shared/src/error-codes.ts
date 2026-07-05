@@ -19,6 +19,7 @@ export const API_ERROR_CODES = [
   "IMAGE_NOT_FOUND",
   "INVALID_STATUS_FOR_QR_SELL",
   "ALREADY_SOLD",
+  "NOT_FOUND",
   "INTERNAL_ERROR"
 ] as const;
 

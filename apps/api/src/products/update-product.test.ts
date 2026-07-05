@@ -310,6 +310,333 @@ describe("updateProduct", () => {
     expect(payload.soldAt).toBe(now);
   });
 
+  it("keeps an archived customer when soldCustomerId is unchanged", async () => {
+    const now = createTimestamp("2026-04-18T11:00:00.000Z");
+    const productId = "HM-000004";
+    const productRef = { path: `products/${productId}` };
+    const categoryRef = { path: "categories/cat-a" };
+    const customerRef = { path: "customers/cus_archived" };
+    const soldAt = createTimestamp("2026-04-17T12:00:00.000Z");
+    const transaction = {
+      get: vi.fn(async (reference: unknown) => {
+        if (reference === productRef) {
+          return createDocumentSnapshot({
+            categoryId: "cat-a",
+            createdAt: createTimestamp("2026-04-17T08:00:00.000Z"),
+            deletedAt: null,
+            description: "Sold pin",
+            images: [],
+            isDeleted: false,
+            name: "Sold Pin",
+            price: 2600,
+            productId,
+            qrCodeValue: productId,
+            soldAt,
+            soldCustomerId: "cus_archived",
+            soldCustomerNameSnapshot: "Archived Customer",
+            status: "sold",
+            tagIds: [],
+            updatedAt: createTimestamp("2026-04-17T12:00:00.000Z")
+          });
+        }
+
+        if (reference === categoryRef) {
+          return createDocumentSnapshot({ categoryId: "cat-a" });
+        }
+
+        if (reference === customerRef) {
+          return createDocumentSnapshot({
+            customerId: "cus_archived",
+            isArchived: true,
+            name: "Renamed Archived Customer"
+          });
+        }
+
+        throw new Error("Unexpected transaction reference");
+      }),
+      set: vi.fn()
+    };
+    const db = {
+      collection: vi.fn((collectionName: string) => {
+        if (collectionName === "products") {
+          return {
+            doc: vi.fn(() => productRef)
+          };
+        }
+
+        if (collectionName === "categories") {
+          return {
+            doc: vi.fn(() => categoryRef)
+          };
+        }
+
+        if (collectionName === "customers") {
+          return {
+            doc: vi.fn(() => customerRef)
+          };
+        }
+
+        if (collectionName === "tags") {
+          return {
+            doc: vi.fn()
+          };
+        }
+
+        throw new Error(`Unexpected collection ${collectionName}`);
+      }),
+      runTransaction: vi.fn(async (callback) => callback(transaction as never))
+    };
+
+    await expect(
+      updateProduct(
+        productId,
+        {
+          categoryId: "cat-a",
+          description: "Sold pin",
+          name: "Sold Pin",
+          price: 3200,
+          primaryImageId: null,
+          soldCustomerId: "cus_archived",
+          status: "sold",
+          tagIds: []
+        },
+        {
+          db: db as never,
+          now: () => now as never
+        }
+      )
+    ).resolves.toEqual({
+      changedFields: ["price"],
+      productId,
+      updatedAt: "2026-04-18T11:00:00.000Z"
+    });
+
+    const [, payload] = transaction.set.mock.calls[0];
+
+    expect(payload).toMatchObject({
+      price: 3200,
+      soldCustomerId: "cus_archived",
+      soldCustomerNameSnapshot: "Archived Customer",
+      status: "sold"
+    });
+    expect(payload.soldAt).toBe(soldAt);
+  });
+
+  it("preserves the sale-time name snapshot when the unchanged customer was renamed", async () => {
+    const now = createTimestamp("2026-04-18T11:30:00.000Z");
+    const productId = "HM-000005";
+    const productRef = { path: `products/${productId}` };
+    const categoryRef = { path: "categories/cat-a" };
+    const customerRef = { path: "customers/cus_000001" };
+    const soldAt = createTimestamp("2026-04-17T12:00:00.000Z");
+    const transaction = {
+      get: vi.fn(async (reference: unknown) => {
+        if (reference === productRef) {
+          return createDocumentSnapshot({
+            categoryId: "cat-a",
+            createdAt: createTimestamp("2026-04-17T08:00:00.000Z"),
+            deletedAt: null,
+            description: "Sold pin",
+            images: [],
+            isDeleted: false,
+            name: "Sold Pin",
+            price: 2600,
+            productId,
+            qrCodeValue: productId,
+            soldAt,
+            soldCustomerId: "cus_000001",
+            soldCustomerNameSnapshot: "山田 花子",
+            status: "sold",
+            tagIds: [],
+            updatedAt: createTimestamp("2026-04-17T12:00:00.000Z")
+          });
+        }
+
+        if (reference === categoryRef) {
+          return createDocumentSnapshot({ categoryId: "cat-a" });
+        }
+
+        if (reference === customerRef) {
+          return createDocumentSnapshot({
+            customerId: "cus_000001",
+            isArchived: false,
+            name: "山田(改姓) 花子"
+          });
+        }
+
+        throw new Error("Unexpected transaction reference");
+      }),
+      set: vi.fn()
+    };
+    const db = {
+      collection: vi.fn((collectionName: string) => {
+        if (collectionName === "products") {
+          return {
+            doc: vi.fn(() => productRef)
+          };
+        }
+
+        if (collectionName === "categories") {
+          return {
+            doc: vi.fn(() => categoryRef)
+          };
+        }
+
+        if (collectionName === "customers") {
+          return {
+            doc: vi.fn(() => customerRef)
+          };
+        }
+
+        if (collectionName === "tags") {
+          return {
+            doc: vi.fn()
+          };
+        }
+
+        throw new Error(`Unexpected collection ${collectionName}`);
+      }),
+      runTransaction: vi.fn(async (callback) => callback(transaction as never))
+    };
+
+    await expect(
+      updateProduct(
+        productId,
+        {
+          categoryId: "cat-a",
+          description: "Sold pin",
+          name: "Sold Pin",
+          price: 3000,
+          primaryImageId: null,
+          soldCustomerId: "cus_000001",
+          status: "sold",
+          tagIds: []
+        },
+        {
+          db: db as never,
+          now: () => now as never
+        }
+      )
+    ).resolves.toEqual({
+      changedFields: ["price"],
+      productId,
+      updatedAt: "2026-04-18T11:30:00.000Z"
+    });
+
+    const [, payload] = transaction.set.mock.calls[0];
+
+    expect(payload).toMatchObject({
+      soldCustomerId: "cus_000001",
+      soldCustomerNameSnapshot: "山田 花子",
+      status: "sold"
+    });
+    expect(payload.soldAt).toBe(soldAt);
+  });
+
+  it("backfills a missing name snapshot from the current customer name", async () => {
+    const now = createTimestamp("2026-04-18T12:00:00.000Z");
+    const productId = "HM-000006";
+    const productRef = { path: `products/${productId}` };
+    const categoryRef = { path: "categories/cat-a" };
+    const customerRef = { path: "customers/cus_000001" };
+    const soldAt = createTimestamp("2026-04-17T12:00:00.000Z");
+    const transaction = {
+      get: vi.fn(async (reference: unknown) => {
+        if (reference === productRef) {
+          return createDocumentSnapshot({
+            categoryId: "cat-a",
+            createdAt: createTimestamp("2026-04-17T08:00:00.000Z"),
+            deletedAt: null,
+            description: "Sold pin",
+            images: [],
+            isDeleted: false,
+            name: "Sold Pin",
+            price: 2600,
+            productId,
+            qrCodeValue: productId,
+            soldAt,
+            soldCustomerId: "cus_000001",
+            soldCustomerNameSnapshot: null,
+            status: "sold",
+            tagIds: [],
+            updatedAt: createTimestamp("2026-04-17T12:00:00.000Z")
+          });
+        }
+
+        if (reference === categoryRef) {
+          return createDocumentSnapshot({ categoryId: "cat-a" });
+        }
+
+        if (reference === customerRef) {
+          return createDocumentSnapshot({
+            customerId: "cus_000001",
+            isArchived: false,
+            name: "山田 花子"
+          });
+        }
+
+        throw new Error("Unexpected transaction reference");
+      }),
+      set: vi.fn()
+    };
+    const db = {
+      collection: vi.fn((collectionName: string) => {
+        if (collectionName === "products") {
+          return {
+            doc: vi.fn(() => productRef)
+          };
+        }
+
+        if (collectionName === "categories") {
+          return {
+            doc: vi.fn(() => categoryRef)
+          };
+        }
+
+        if (collectionName === "customers") {
+          return {
+            doc: vi.fn(() => customerRef)
+          };
+        }
+
+        if (collectionName === "tags") {
+          return {
+            doc: vi.fn()
+          };
+        }
+
+        throw new Error(`Unexpected collection ${collectionName}`);
+      }),
+      runTransaction: vi.fn(async (callback) => callback(transaction as never))
+    };
+
+    await updateProduct(
+      productId,
+      {
+        categoryId: "cat-a",
+        description: "Sold pin",
+        name: "Sold Pin",
+        price: 2600,
+        primaryImageId: null,
+        soldCustomerId: "cus_000001",
+        status: "sold",
+        tagIds: []
+      },
+      {
+        db: db as never,
+        now: () => now as never
+      }
+    );
+
+    const [, payload] = transaction.set.mock.calls[0];
+
+    expect(payload).toMatchObject({
+      soldCustomerId: "cus_000001",
+      soldCustomerNameSnapshot: "山田 花子",
+      status: "sold"
+    });
+  });
+
   it("rejects an archived customer when setting soldCustomerId", async () => {
     const productId = "HM-000003";
     const productRef = { path: `products/${productId}` };

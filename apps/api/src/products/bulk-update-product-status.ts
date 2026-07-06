@@ -26,7 +26,7 @@ interface ProductDocument {
 
 interface FirestoreTransactionLike {
   getAll(...references: unknown[]): Promise<Array<SnapshotLike<unknown>>>;
-  set(reference: unknown, data: unknown): void;
+  update(reference: unknown, data: unknown): void;
 }
 
 interface BulkUpdateProductStatusOptions {
@@ -63,7 +63,7 @@ export async function bulkUpdateProductStatus(
   return db.runTransaction(async (transaction) => {
     const typedTransaction = transaction as unknown as FirestoreTransactionLike;
     const targets: Array<{ product: ProductDocument; reference: unknown }> = [];
-    // 件数上限を設けないため、対象商品は逐次getではなく一括で読み取る
+    // 大量選択でも読み込みが逐次にならないよう、対象商品は一括で読み取る
     const productSnapshots = await typedTransaction.getAll(
       ...productReferences
     );
@@ -117,8 +117,8 @@ export async function bulkUpdateProductStatus(
         ? product.soldCustomerNameSnapshot ?? null
         : null;
 
-      typedTransaction.set(reference, {
-        ...product,
+      // トランザクションの10MiBリクエスト上限に収めるため、書き込みは変更フィールドのみに絞る
+      typedTransaction.update(reference, {
         soldAt,
         soldCustomerId,
         soldCustomerNameSnapshot,

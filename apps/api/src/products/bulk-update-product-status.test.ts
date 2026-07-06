@@ -23,7 +23,7 @@ function createTestDb(productSeeds: Record<string, ProductSeed>) {
     });
   }
 
-  const setMock = vi.fn();
+  const updateMock = vi.fn();
   const transaction = {
     getAll: vi.fn(async (...references: unknown[]) =>
       references.map((reference) => {
@@ -45,7 +45,7 @@ function createTestDb(productSeeds: Record<string, ProductSeed>) {
         });
       })
     ),
-    set: setMock
+    update: updateMock
   };
   const db = {
     collection: vi.fn((collectionName: string) => {
@@ -65,13 +65,13 @@ function createTestDb(productSeeds: Record<string, ProductSeed>) {
     )
   };
 
-  return { db, setMock };
+  return { db, updateMock };
 }
 
 describe("bulkUpdateProductStatus", () => {
   it("updates statuses and skips products already in the target status", async () => {
     const now = createTimestamp("2026-04-18T10:00:00.000Z");
-    const { db, setMock } = createTestDb({
+    const { db, updateMock } = createTestDb({
       "HM-000001": { status: "completed" },
       "HM-000002": { status: "marche" }
     });
@@ -94,16 +94,19 @@ describe("bulkUpdateProductStatus", () => {
       updatedAt: "2026-04-18T10:00:00.000Z"
     });
 
-    expect(setMock).toHaveBeenCalledTimes(1);
+    expect(updateMock).toHaveBeenCalledTimes(1);
 
-    const [, payload] = setMock.mock.calls[0];
+    const [reference, payload] = updateMock.mock.calls[0];
 
-    expect(payload).toMatchObject({
-      productId: "HM-000001",
+    expect((reference as { productId: string }).productId).toBe("HM-000001");
+    // 書き込みは販売項目・ステータス・更新日時の変更フィールドのみとする
+    expect(payload).toEqual({
       soldAt: null,
-      status: "marche"
+      soldCustomerId: null,
+      soldCustomerNameSnapshot: null,
+      status: "marche",
+      updatedAt: now
     });
-    expect(payload.updatedAt).toBe(now);
   });
 
   it("updates more than one hundred products in a single call", async () => {
@@ -112,7 +115,7 @@ describe("bulkUpdateProductStatus", () => {
       { length: 150 },
       (_, index) => `HM-${String(index + 1).padStart(6, "0")}`
     );
-    const { db, setMock } = createTestDb(
+    const { db, updateMock } = createTestDb(
       Object.fromEntries(
         productIds.map((productId) => [productId, { status: "marche" }])
       )
@@ -135,12 +138,12 @@ describe("bulkUpdateProductStatus", () => {
       updatedProductIds: productIds
     });
 
-    expect(setMock).toHaveBeenCalledTimes(150);
+    expect(updateMock).toHaveBeenCalledTimes(150);
   });
 
   it("sets soldAt only when moving to sold without an existing soldAt", async () => {
     const now = createTimestamp("2026-04-18T10:30:00.000Z");
-    const { db, setMock } = createTestDb({
+    const { db, updateMock } = createTestDb({
       "HM-000003": { status: "inStock" }
     });
 
@@ -159,7 +162,7 @@ describe("bulkUpdateProductStatus", () => {
       updatedProductIds: ["HM-000003"]
     });
 
-    const [, payload] = setMock.mock.calls[0];
+    const [, payload] = updateMock.mock.calls[0];
 
     expect(payload.soldAt).toBe(now);
     expect(payload.soldCustomerId).toBeNull();
@@ -170,7 +173,7 @@ describe("bulkUpdateProductStatus", () => {
   it("clears sale fields when moving sold products back to another status", async () => {
     const now = createTimestamp("2026-04-18T11:00:00.000Z");
     const soldAt = createTimestamp("2026-04-17T09:00:00.000Z");
-    const { db, setMock } = createTestDb({
+    const { db, updateMock } = createTestDb({
       "HM-000004": {
         soldAt,
         soldCustomerId: "cus_000001",
@@ -194,7 +197,7 @@ describe("bulkUpdateProductStatus", () => {
       updatedProductIds: ["HM-000004"]
     });
 
-    const [, payload] = setMock.mock.calls[0];
+    const [, payload] = updateMock.mock.calls[0];
 
     expect(payload.soldAt).toBeNull();
     expect(payload.soldCustomerId).toBeNull();
@@ -204,7 +207,7 @@ describe("bulkUpdateProductStatus", () => {
 
   it("normalizes legacy statuses before comparing with the target", async () => {
     const now = createTimestamp("2026-04-18T11:30:00.000Z");
-    const { db, setMock } = createTestDb({
+    const { db, updateMock } = createTestDb({
       "HM-000005": { status: "onDisplay" }
     });
 
@@ -224,11 +227,11 @@ describe("bulkUpdateProductStatus", () => {
       updatedProductIds: []
     });
 
-    expect(setMock).not.toHaveBeenCalled();
+    expect(updateMock).not.toHaveBeenCalled();
   });
 
   it("rejects when a product does not exist and writes nothing", async () => {
-    const { db, setMock } = createTestDb({
+    const { db, updateMock } = createTestDb({
       "HM-000006": { status: "completed" }
     });
 
@@ -247,11 +250,11 @@ describe("bulkUpdateProductStatus", () => {
       statusCode: 404
     });
 
-    expect(setMock).not.toHaveBeenCalled();
+    expect(updateMock).not.toHaveBeenCalled();
   });
 
   it("rejects when a product is logically deleted", async () => {
-    const { db, setMock } = createTestDb({
+    const { db, updateMock } = createTestDb({
       "HM-000007": { isDeleted: true, status: "completed" }
     });
 
@@ -270,7 +273,7 @@ describe("bulkUpdateProductStatus", () => {
       statusCode: 404
     });
 
-    expect(setMock).not.toHaveBeenCalled();
+    expect(updateMock).not.toHaveBeenCalled();
   });
 
   it("rejects invalid input with VALIDATION_ERROR", async () => {

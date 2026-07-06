@@ -112,6 +112,26 @@ const bulkAllProducts = Array.from({ length: 250 }, (_, index) => {
   };
 });
 
+function createHugeProducts(prefix: string, idOffset: number) {
+  return Array.from({ length: 600 }, (_, index) => {
+    const productNumber = index + 1;
+
+    return {
+      categoryName: "アクセサリー",
+      isCustomOrder: false,
+      isLimitedStock: false,
+      name: `Huge ${prefix} ${String(productNumber).padStart(3, "0")}`,
+      productId: `HM-${String(productNumber + idOffset).padStart(6, "0")}`,
+      status: "inStock" as const,
+      thumbnailUrl: null,
+      updatedAt: "2026-04-18T00:00:00Z"
+    };
+  });
+}
+
+const hugeProductsA = createHugeProducts("A", 1000);
+const hugeProductsB = createHugeProducts("B", 2000);
+
 let productsMode: "success" | "error" = "success";
 let printMock: ReturnType<typeof vi.fn>;
 let resolveDelayedProducts: ((value: unknown) => void) | null;
@@ -279,7 +299,42 @@ describe("ProductListPage", () => {
             };
           }
 
-          if (keyword === "bulk-all") {
+          if (keyword === "bulk-all-over-limit") {
+            return {
+              data: {
+                items: bulkAllProducts.slice(0, pageSize)
+              },
+              meta: {
+                hasNext: true,
+                page,
+                pageSize,
+                totalCount: 1200
+              }
+            };
+          }
+
+          if (keyword === "huge-a" || keyword === "huge-b") {
+            const source = keyword === "huge-a" ? hugeProductsA : hugeProductsB;
+            const startIndex = (page - 1) * pageSize;
+
+            return {
+              data: {
+                items: source.slice(startIndex, startIndex + pageSize)
+              },
+              meta: {
+                hasNext: startIndex + pageSize < source.length,
+                page,
+                pageSize,
+                totalCount: source.length
+              }
+            };
+          }
+
+          if (keyword === "bulk-all" || keyword === "bulk-all-error") {
+            if (keyword === "bulk-all-error" && pageSize === 200 && page === 2) {
+              throw new Error("boom");
+            }
+
             const startIndex = (page - 1) * pageSize;
 
             return {
@@ -819,7 +874,18 @@ describe("ProductListPage", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   }, 10000);
 
-  it("selects every search result across pages for bulk status update", async () => {
+  it("selects every search result across pages and updates them in bulk", async () => {
+    apiClientMock.patch.mockResolvedValue({
+      data: {
+        status: "inStock",
+        updatedProductIds: bulkAllProducts.map(
+          (product) => product.productId
+        ),
+        skippedProductIds: [],
+        updatedAt: "2026-04-18T10:00:00.000Z"
+      }
+    });
+
     renderProductList("/products?keyword=bulk-all");
 
     await screen.findByText("All Product 001", undefined, { timeout: 8000 });
@@ -827,6 +893,9 @@ describe("ProductListPage", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "ステータス一括更新" })
     );
+    fireEvent.change(screen.getByLabelText("変更先ステータス"), {
+      target: { value: "inStock" }
+    });
     fireEvent.click(
       screen.getByRole("button", { name: "検索結果を全件選択" })
     );
@@ -843,6 +912,129 @@ describe("ProductListPage", () => {
     expect(
       selectAllCalls.map(([, options]) => options?.query?.page)
     ).toEqual([1, 2]);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "選択した商品を更新" })
+    );
+
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText(
+        "選択した250件を「在庫中」に更新します。よろしいですか？"
+      )
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "更新する" }));
+
+    await waitFor(() => {
+      expect(apiClientMock.patch).toHaveBeenCalledWith(
+        API_PATHS.productsStatus,
+        {
+          body: {
+            productIds: bulkAllProducts.map((product) => product.productId),
+            status: "inStock"
+          }
+        }
+      );
+    });
+
+    expect(
+      await screen.findByText(
+        "250件のステータスを「在庫中」に更新しました。",
+        undefined,
+        { timeout: 8000 }
+      )
+    ).toBeInTheDocument();
+  }, 10000);
+
+  it("keeps the selection unchanged when search results exceed the bulk limit", async () => {
+    renderProductList("/products?keyword=bulk-all-over-limit");
+
+    await screen.findByText("All Product 001", undefined, { timeout: 8000 });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "ステータス一括更新" })
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "検索結果を全件選択" })
+    );
+
+    expect(
+      await screen.findByText(
+        "検索結果が1000件を超えるため全件選択できません。検索条件を絞り込んでください。",
+        undefined,
+        { timeout: 8000 }
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByText("0件選択中")).toBeInTheDocument();
+
+    // 超過が確定した時点で2ページ目以降は取得しない
+    const selectAllCalls = apiClientMock.get.mock.calls.filter(
+      ([path, options]) =>
+        path === API_PATHS.products && options?.query?.pageSize === 200
+    );
+    expect(selectAllCalls).toHaveLength(1);
+  }, 10000);
+
+  it("keeps the selection when merging results would exceed the bulk limit", async () => {
+    renderProductList("/products?keyword=huge-a");
+
+    await screen.findByText("Huge A 001", undefined, { timeout: 8000 });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "ステータス一括更新" })
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "検索結果を全件選択" })
+    );
+
+    expect(
+      await screen.findByText("600件選択中", undefined, { timeout: 8000 })
+    ).toBeInTheDocument();
+
+    await ensureProductFiltersOpen();
+    fireEvent.change(screen.getByLabelText("キーワード"), {
+      target: { value: "huge-b" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "絞り込む" }));
+
+    await screen.findByText("Huge B 001", undefined, { timeout: 8000 });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "検索結果を全件選択" })
+    );
+
+    expect(
+      await screen.findByText(
+        "選択済みの商品と合わせて1000件を超えるため選択できません。選択を解除するか検索条件を絞り込んでください。",
+        undefined,
+        { timeout: 8000 }
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByText("600件選択中")).toBeInTheDocument();
+  }, 15000);
+
+  it("shows an error and keeps the selection empty when select-all fails midway", async () => {
+    renderProductList("/products?keyword=bulk-all-error");
+
+    await screen.findByText("All Product 001", undefined, { timeout: 8000 });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "ステータス一括更新" })
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "検索結果を全件選択" })
+    );
+
+    expect(
+      await screen.findByText(
+        "検索結果の全件選択に失敗しました。再度お試しください。",
+        undefined,
+        { timeout: 8000 }
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByText("0件選択中")).toBeInTheDocument();
+    expect(apiClientMock.patch).not.toHaveBeenCalled();
   }, 10000);
 
   it("allows selecting more than one hundred products for bulk status update", async () => {

@@ -283,10 +283,17 @@ export const productUpdateInputSchema = z.object({
   soldCustomerId: nullableIdentifierSchema
 });
 
+// Firestoreトランザクションの10MiBリクエスト上限内に収まる件数とする
+export const MAX_PRODUCT_BULK_STATUS_UPDATE_COUNT = 1000;
+
 export const productBulkStatusUpdateInputSchema = z.object({
   productIds: z
     .array(identifierSchema)
     .min(1, "ステータスを変更する商品を1件以上指定してください。")
+    .max(
+      MAX_PRODUCT_BULK_STATUS_UPDATE_COUNT,
+      `一括更新できる商品は最大${MAX_PRODUCT_BULK_STATUS_UPDATE_COUNT}件です。`
+    )
     .transform((productIds) => [...new Set(productIds)]),
   status: productStatusSchema
 });

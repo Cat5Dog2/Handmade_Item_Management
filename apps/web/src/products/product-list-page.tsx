@@ -13,6 +13,7 @@ import type {
 } from "@handmade/shared";
 import {
   API_PATHS,
+  MAX_PRODUCT_BULK_STATUS_UPDATE_COUNT,
   PRODUCT_STATUS_LABELS,
   PRODUCT_STATUSES,
   productListQuerySchema
@@ -85,6 +86,7 @@ interface ProductStatusUpdateItem {
 const DEFAULT_PAGE_SIZE = 50;
 const PAGE_SIZE_OPTIONS = [50, 100, 200] as const;
 const BULK_QR_PRINT_LIMIT = 30;
+const BULK_STATUS_UPDATE_LIMIT = MAX_PRODUCT_BULK_STATUS_UPDATE_COUNT;
 // 全件選択はAPIのpageSize上限(200)でページを巡回して取得する
 const BULK_STATUS_SELECT_ALL_PAGE_SIZE = 200;
 const BULK_STATUS_SOLD_ROLLBACK_WARNING =
@@ -96,6 +98,8 @@ const BULK_STATUS_UPDATE_FAILED_MESSAGE =
   "ステータスの一括更新に失敗しました。再度お試しください。";
 const BULK_STATUS_SELECT_ALL_FAILED_MESSAGE =
   "検索結果の全件選択に失敗しました。再度お試しください。";
+const BULK_STATUS_SELECT_ALL_OVER_LIMIT_MESSAGE = `検索結果が${BULK_STATUS_UPDATE_LIMIT}件を超えるため全件選択できません。検索条件を絞り込んでください。`;
+const BULK_STATUS_MERGE_OVER_LIMIT_MESSAGE = `選択済みの商品と合わせて${BULK_STATUS_UPDATE_LIMIT}件を超えるため選択できません。選択を解除するか検索条件を絞り込んでください。`;
 const BULK_PRINT_SCROLL_GAP_PX = 12;
 const DEFAULT_QUERY: Required<
   Pick<
@@ -732,6 +736,10 @@ export function ProductListPage() {
         return current;
       }
 
+      if (current.length >= BULK_STATUS_UPDATE_LIMIT) {
+        return current;
+      }
+
       return [
         ...current,
         {
@@ -748,6 +756,10 @@ export function ProductListPage() {
       const next = [...current];
 
       for (const product of products) {
+        if (next.length >= BULK_STATUS_UPDATE_LIMIT) {
+          break;
+        }
+
         if (next.some((item) => item.productId === product.productId)) {
           continue;
         }
@@ -763,8 +775,30 @@ export function ProductListPage() {
     });
   };
 
+  const wouldExceedStatusLimit = (products: ProductListItem[]) => {
+    const additionCount = products.filter(
+      (product) =>
+        !selectedStatusProducts.some(
+          (item) => item.productId === product.productId
+        )
+    ).length;
+
+    return (
+      selectedStatusProducts.length + additionCount > BULK_STATUS_UPDATE_LIMIT
+    );
+  };
+
   const selectAllVisibleStatusProducts = () => {
     setNotice(null);
+
+    if (wouldExceedStatusLimit(productItems)) {
+      setNotice({
+        message: BULK_STATUS_MERGE_OVER_LIMIT_MESSAGE,
+        type: "error"
+      });
+      return;
+    }
+
     mergeStatusProducts(productItems);
   };
 
@@ -774,6 +808,7 @@ export function ProductListPage() {
       const items: ProductListItem[] = [];
       let page = 1;
       let lastPage = 1;
+      let totalCount = 0;
 
       do {
         const response = await apiClient.get<ProductListData, ProductListMeta>(
@@ -787,6 +822,13 @@ export function ProductListPage() {
           }
         );
 
+        totalCount = response.meta?.totalCount ?? response.data.items.length;
+
+        // 上限超過が確定した時点で残りページの取得を打ち切る
+        if (totalCount > BULK_STATUS_UPDATE_LIMIT) {
+          return { items: [], totalCount };
+        }
+
         items.push(...response.data.items);
 
         if (!response.meta?.hasNext) {
@@ -794,19 +836,34 @@ export function ProductListPage() {
         }
 
         lastPage = Math.max(
-          Math.ceil(
-            response.meta.totalCount / BULK_STATUS_SELECT_ALL_PAGE_SIZE
-          ),
+          Math.ceil(totalCount / BULK_STATUS_SELECT_ALL_PAGE_SIZE),
           1
         );
         page += 1;
       } while (page <= lastPage);
 
-      return items;
+      return { items, totalCount };
     },
-    onSuccess: (items) => {
+    onSuccess: ({ items, totalCount }) => {
       // 取得完了前に選択モードを離れた場合は選択状態を復元しない
       if (!isBulkStatusMode) {
+        return;
+      }
+
+      // 上限を超える場合は選択状態を変更せず、条件の絞り込みを促す
+      if (totalCount > BULK_STATUS_UPDATE_LIMIT) {
+        setNotice({
+          message: BULK_STATUS_SELECT_ALL_OVER_LIMIT_MESSAGE,
+          type: "error"
+        });
+        return;
+      }
+
+      if (wouldExceedStatusLimit(items)) {
+        setNotice({
+          message: BULK_STATUS_MERGE_OVER_LIMIT_MESSAGE,
+          type: "error"
+        });
         return;
       }
 
@@ -985,6 +1042,8 @@ export function ProductListPage() {
       Boolean(bulkPrintQrSvgs[product.productId])
     );
   const selectedStatusCount = selectedStatusProducts.length;
+  const canSelectMoreStatusProducts =
+    selectedStatusCount < BULK_STATUS_UPDATE_LIMIT;
   const isBulkStatusBusy =
     bulkStatusMutation.isPending || selectAllStatusResultsMutation.isPending;
   const hasSoldRollbackSelection =
@@ -1432,7 +1491,8 @@ export function ProductListPage() {
                 ステータス一括更新
               </h3>
               <p className="management-form__hint">
-                変更先ステータスを選び、更新する商品を1件以上選択してください。
+                変更先ステータスを選び、更新する商品を1〜
+                {BULK_STATUS_UPDATE_LIMIT}件選択してください。
               </p>
               <div className="auth-field product-list-status-toolbar__target">
                 <label
@@ -1540,10 +1600,9 @@ export function ProductListPage() {
                   const isSelected = isBulkPrintMode
                     ? isPrintSelected
                     : isStatusSelected;
-                  const isSelectDisabled =
-                    isBulkPrintMode &&
-                    !isPrintSelected &&
-                    !canSelectMorePrintProducts;
+                  const isSelectDisabled = isBulkPrintMode
+                    ? !isPrintSelected && !canSelectMorePrintProducts
+                    : !isStatusSelected && !canSelectMoreStatusProducts;
                   const selectAriaLabel = isBulkPrintMode
                     ? `${product.name}を印刷対象に選択`
                     : `${product.name}をステータス更新対象に選択`;

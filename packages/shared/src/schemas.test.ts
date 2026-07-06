@@ -55,9 +55,9 @@ describe("shared schemas", () => {
     ).toThrow();
   });
 
-  it("accepts bulk status update input beyond one hundred products", () => {
+  it("accepts up to one thousand products and rejects more", () => {
     const productIds = Array.from(
-      { length: 250 },
+      { length: 1000 },
       (_, index) => `HM-${String(index + 1).padStart(6, "0")}`
     );
 
@@ -70,6 +70,13 @@ describe("shared schemas", () => {
       productIds,
       status: "marche"
     });
+
+    expect(() =>
+      productBulkStatusUpdateInputSchema.parse({
+        productIds: [...productIds, "HM-001001"],
+        status: "marche"
+      })
+    ).toThrow();
   });
 
   it("deduplicates tag ids and rejects more than 20 entries", () => {

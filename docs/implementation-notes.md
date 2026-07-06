@@ -403,7 +403,8 @@ API内部例外は、最終的に以下へ寄せる。
 
 - `PATCH /api/products/status` は全対象商品を1トランザクションで検証・更新する（全件成功または全件失敗）
 - 変更先と同じステータスの商品は書き込みを行わず、`updatedAt` を維持して `skippedProductIds` として返す
-- 1回の対象上限は100件とし、Firestoreトランザクションの書き込み上限（500件）内に収める
+- 1回の対象上限は1000件とし、書き込みを変更フィールド（販売項目・ステータス・更新日時）のみに絞ることで、Firestoreトランザクションの APIリクエスト上限（10MiB）内に収める
+- 対象商品はトランザクション内で `getAll` により一括読込する
 - 販売項目（`soldAt` / `soldCustomerId` / `soldCustomerNameSnapshot`）の扱いは単品更新 `PUT /api/products/:productId` と同じルールに従う。ただし一括更新では顧客の新規紐付けは行わない
 
 ---

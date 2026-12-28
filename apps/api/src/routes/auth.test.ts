@@ -14,7 +14,13 @@ function createTestApp({
   verifyIdToken
 }: {
   ownerEmail?: string;
-  verifyIdToken?: (idToken: string) => Promise<{ uid: string; email?: string }>;
+  verifyIdToken?: (idToken: string) => Promise<{
+    uid: string;
+    email?: string;
+    firebase?: {
+      sign_in_provider?: string;
+    };
+  }>;
 } = {}) {
   return createApp({
     logger: {
@@ -31,6 +37,10 @@ function createTestApp({
 describe("auth routes", () => {
   beforeEach(() => {
     writeOperationLogMock.mockReset();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   it("records LOGIN after a successful login confirmation", async () => {
@@ -96,4 +106,62 @@ describe("auth routes", () => {
     });
     expect(writeOperationLogMock).not.toHaveBeenCalled();
   });
+
+  it.each([undefined, "", "false"])(
+    "rejects an anonymous login with 403 when ENABLE_GUEST_LOGIN is %j",
+    async (flagValue) => {
+      vi.stubEnv("ENABLE_GUEST_LOGIN", flagValue);
+
+      const response = await request(
+        createTestApp({
+          verifyIdToken: async () => ({
+            uid: "guest-uid",
+            firebase: {
+              sign_in_provider: "anonymous"
+            }
+          })
+        })
+      )
+        .post("/api/auth/login-record")
+        .set("Authorization", "Bearer anonymous-token");
+
+      expect(response.status).toBe(403);
+      expect(response.body).toEqual({
+        code: "AUTH_FORBIDDEN",
+        message: "この操作は実行できません。"
+      });
+      expect(writeOperationLogMock).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(["true", " TRUE "])(
+    "accepts an anonymous login when ENABLE_GUEST_LOGIN is %j",
+    async (flagValue) => {
+      vi.stubEnv("ENABLE_GUEST_LOGIN", flagValue);
+      writeOperationLogMock.mockResolvedValue({
+        logId: "log-002"
+      });
+
+      const response = await request(
+        createTestApp({
+          verifyIdToken: async () => ({
+            uid: "guest-uid",
+            firebase: {
+              sign_in_provider: "anonymous"
+            }
+          })
+        })
+      )
+        .post("/api/auth/login-record")
+        .set("Authorization", "Bearer anonymous-token");
+
+      expect(response.status).toBe(201);
+      expect(writeOperationLogMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          actorUid: "guest-uid",
+          eventType: "LOGIN"
+        })
+      );
+    }
+  );
 });

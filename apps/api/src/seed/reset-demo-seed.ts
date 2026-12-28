@@ -1,56 +1,15 @@
-import "../env";
-
-import { existsSync, readFileSync } from "node:fs";
-import path from "node:path";
-import dotenv from "dotenv";
 import { getFirestoreDb } from "../firebase/firebase-admin";
 import {
   assertDemoSeedResetTargetSafety,
   resetDemoSeedData,
   resolveDemoSeedResetMode
 } from "./demo-data-reset";
-import {
-  resolveDemoSeedTarget,
-  type DemoSeedTarget
-} from "./seed-target";
-
-const repoRoot = path.resolve(__dirname, "..", "..", "..", "..");
-
-function loadEnvFile(fileName: string, { overwrite = true } = {}) {
-  const envPath = path.join(repoRoot, fileName);
-
-  if (!existsSync(envPath)) {
-    return;
-  }
-
-  const parsed = dotenv.parse(readFileSync(envPath));
-
-  for (const [key, value] of Object.entries(parsed)) {
-    if (!overwrite && process.env[key] !== undefined) {
-      continue;
-    }
-
-    if (value.trim() === "" && process.env[key] !== undefined) {
-      continue;
-    }
-
-    process.env[key] = value;
-  }
-}
-
-function loadTargetEnv(target: DemoSeedTarget) {
-  loadEnvFile(".env", {
-    overwrite: target !== "emulator"
-  });
-
-  if (target === "stg" || target === "demo") {
-    loadEnvFile(`.env.${target}`);
-  }
-}
+import { resolveDemoSeedTarget } from "./seed-target";
+import { loadTargetEnv } from "../target-env";
 
 async function runDemoSeedReset() {
   const target = resolveDemoSeedTarget();
-  loadTargetEnv(target);
+  loadTargetEnv(target, { overwriteWithBaseEnv: target !== "emulator" });
 
   const mode = resolveDemoSeedResetMode();
   const runtime = assertDemoSeedResetTargetSafety(target, mode);

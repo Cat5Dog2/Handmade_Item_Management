@@ -10,12 +10,58 @@ if [[ "$deploy_env" != "stg" && "$deploy_env" != "demo" && "$deploy_env" != "pro
   exit 1
 fi
 
+# Guest login stays disabled unless it is requested for this run. The value is
+# passed to both the Web build and Cloud Run through _ENABLE_GUEST_LOGIN.
+enable_guest_login="false"
+
+for arg in "$@"; do
+  case "$arg" in
+    --enable-guest-login)
+      enable_guest_login="true"
+      ;;
+    *)
+      echo "Error: Unknown option: $arg" >&2
+      exit 1
+      ;;
+  esac
+done
+
+if [[ "$enable_guest_login" == "true" && "$deploy_env" != "demo" ]]; then
+  echo "Error: --enable-guest-login is only available for the demo environment." >&2
+  exit 1
+fi
+
 if [[ "$deploy_env" == "prod" ]]; then
   env_file_name=".env"
 else
   env_file_name=".env.$deploy_env"
 fi
 env_file="$repo_root/$env_file_name"
+
+required_env_names=(
+  APP_OWNER_EMAIL
+  CORS_ORIGIN
+  FIREBASE_PROJECT_ID
+  FIREBASE_STORAGE_BUCKET
+  VITE_FIREBASE_API_KEY
+  VITE_FIREBASE_AUTH_DOMAIN
+  VITE_FIREBASE_STORAGE_BUCKET
+  VITE_FIREBASE_MESSAGING_SENDER_ID
+  VITE_FIREBASE_APP_ID
+)
+if [[ "$deploy_env" == "demo" ]]; then
+  required_env_names+=(DEMO_OWNER_PASSWORD)
+fi
+
+seed_disabled_by_caller="false"
+if [[ "$(printf '%s' "${DEMO_SEED_ENABLED:-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" == "false" ]]; then
+  seed_disabled_by_caller="true"
+fi
+
+# load_env_file exports every key in the env file. Lock the values decided above
+# so that a same-named key stops the deploy instead of overriding them.
+readonly script_dir repo_root deploy_env enable_guest_login env_file_name env_file
+readonly required_env_names seed_disabled_by_caller
 
 die() {
   echo "Error: $*" >&2
@@ -161,26 +207,25 @@ resolve_google_application_credentials() {
   die "Google credentials were not found. Put the service account JSON at '$credentials_value' or run 'gcloud auth application-default login'."
 }
 
+# These values select the deploy target and its accounts. Drop inherited ones so
+# that a key missing from the env file stops the deploy instead of reusing the
+# value of another environment.
+unset "${required_env_names[@]}" \
+  GOOGLE_CLOUD_PROJECT \
+  VITE_FIREBASE_MEASUREMENT_ID \
+  DEMO_OWNER_PASSWORD \
+  APP_PASS
+
 load_env_file "$env_file"
 
-assert_required_env \
-  APP_OWNER_EMAIL \
-  CORS_ORIGIN \
-  FIREBASE_PROJECT_ID \
-  FIREBASE_STORAGE_BUCKET \
-  VITE_FIREBASE_API_KEY \
-  VITE_FIREBASE_AUTH_DOMAIN \
-  VITE_FIREBASE_STORAGE_BUCKET \
-  VITE_FIREBASE_MESSAGING_SENDER_ID \
-  VITE_FIREBASE_APP_ID
+assert_required_env "${required_env_names[@]}"
+
+if [[ "$seed_disabled_by_caller" == "true" ]]; then
+  export DEMO_SEED_ENABLED="false"
+fi
 
 if [[ -z "${GOOGLE_CLOUD_PROJECT:-}" ]]; then
   export GOOGLE_CLOUD_PROJECT="$FIREBASE_PROJECT_ID"
-fi
-
-enable_guest_login="false"
-if [[ "$deploy_env" == "demo" ]]; then
-  enable_guest_login="true"
 fi
 
 substitution_parts=(
@@ -214,9 +259,9 @@ if [[ "$deploy_env" != "prod" ]]; then
     seed_script="seed:demo:demo"
   else
     export DEMO_SEED_STG_CONFIRM="$FIREBASE_PROJECT_ID"
+    export DEMO_OWNER_PASSWORD="${DEMO_OWNER_PASSWORD:-${APP_PASS:-}}"
     seed_script="seed:demo:stg"
   fi
-  export DEMO_OWNER_PASSWORD="${DEMO_OWNER_PASSWORD:-${APP_PASS:-}}"
   export FIRESTORE_EMULATOR_HOST=""
   export FIREBASE_AUTH_EMULATOR_HOST=""
 

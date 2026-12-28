@@ -1,44 +1,11 @@
-import "../env";
-
-import { existsSync, readFileSync } from "node:fs";
-import path from "node:path";
-import dotenv from "dotenv";
 import { getFirestoreDb } from "../firebase/firebase-admin";
 import {
   assertProductStatusMigrationTargetSafety,
   migrateProductStatuses,
   resolveProductStatusMigrationMode,
-  resolveProductStatusMigrationTarget,
-  type ProductStatusMigrationTarget
+  resolveProductStatusMigrationTarget
 } from "./product-status-migration";
-
-const repoRoot = path.resolve(__dirname, "..", "..", "..", "..");
-
-function loadEnvFile(fileName: string) {
-  const envPath = path.join(repoRoot, fileName);
-
-  if (!existsSync(envPath)) {
-    return;
-  }
-
-  const parsed = dotenv.parse(readFileSync(envPath));
-
-  for (const [key, value] of Object.entries(parsed)) {
-    if (value.trim() === "" && process.env[key] !== undefined) {
-      continue;
-    }
-
-    process.env[key] = value;
-  }
-}
-
-function loadTargetEnv(target: ProductStatusMigrationTarget) {
-  loadEnvFile(".env");
-
-  if (target === "stg" || target === "demo" || target === "prod") {
-    loadEnvFile(`.env.${target}`);
-  }
-}
+import { loadTargetEnv } from "../target-env";
 
 function formatProductIds(productIds: string[]) {
   const visibleProductIds = productIds.slice(0, 20);

@@ -1,3 +1,7 @@
+# No options are accepted. Unknown arguments stop the deploy.
+[CmdletBinding()]
+param()
+
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 

@@ -22,13 +22,13 @@ MVPで対象とするAPIは以下とする。
 - QRコード読取結果照会 / 販売済更新
 
 ### 1.3 前提
-- 利用者はアプリ利用者本人のみ。ただし demo 環境では匿名ゲストによる試用を許可する
+- 利用者はアプリ利用者本人のみ。demo 環境では、閲覧用アカウントを渡した相手も利用できる
 - 認証は Firebase Authentication を利用する
 - API は Express on Cloud Run で提供する
 - データは Firestore、画像は Cloud Storage に保存する
 - 商品は一点物であり、数量在庫は持たない
 - 商品削除は論理削除、タスク・カテゴリ・タグ削除は物理削除とする
-- API はトークン検証後、通常は `APP_OWNER_EMAIL` と一致するメールアドレスのみ許可する。demo 環境では `ENABLE_GUEST_LOGIN=true` かつ匿名認証プロバイダーのトークンを例外許可する
+- API はトークン検証後、通常は `APP_OWNER_EMAIL` と一致するメールアドレスのみ許可する。`ENABLE_GUEST_LOGIN` は既定で無効とし、demo 環境で明示的に有効化した場合のみ匿名認証プロバイダーのトークンを例外許可する
 
 ---
 
@@ -205,10 +205,10 @@ APIで扱う文字列入力には以下の共通ルールを適用する。個�
 
 ### 4.1 認証方式
 - Firebase Authentication のメールアドレス + パスワード認証を利用する
-- demo 環境に限り Firebase Anonymous Authentication を併用する
+- demo 環境でゲストログインを有効化した場合に限り Firebase Anonymous Authentication を併用する
 - フロントエンドは Firebase SDK で認証し、取得した ID トークンを API に付与する
 - API はトークンを検証し、認証済み要求のみ処理する
-- API はトークン検証後、所有者のメールアドレス一致、または demo 環境で許可された匿名認証であることを確認し、それ以外は `AUTH_FORBIDDEN` を返す
+- API はトークン検証後、所有者のメールアドレス一致、またはゲストログイン有効時の匿名認証であることを確認し、それ以外は `AUTH_FORBIDDEN` を返す
 
 ### 4.2 認証エラー時のレスポンス例
 
@@ -243,8 +243,8 @@ Firebase Authentication による本人認証成功後、`operationLogs` に `LO
 なし
 
 ### 業務ルール
-- フロントは `signInWithEmailAndPassword` または demo 環境の `signInAnonymously` 成功後、ID トークン取得後に本 API を 1 回呼ぶ
-- 本 API は所有者の allowlist 一致、または demo 環境で許可された匿名認証の要求のみ受け付ける
+- フロントは `signInWithEmailAndPassword` または有効化されたゲストログインの `signInAnonymously` 成功後、ID トークン取得後に本 API を 1 回呼ぶ
+- 本 API は所有者の allowlist 一致、またはゲストログイン有効時の匿名認証の要求のみ受け付ける
 - 成功時は `operationLogs` に `eventType=LOGIN`, `targetId=null`, `summary=ログインしました`, `actorUid=<認証ユーザーUID>`, `detail.result=success` を記録する
 - 本 API 自体は Firebase 認証失敗を記録対象にしない
 - MVP では重複抑止を行わず、成功呼び出しごとに 1 件記録する

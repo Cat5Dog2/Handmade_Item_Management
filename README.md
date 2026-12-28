@@ -411,7 +411,7 @@ MVP の業務機能は実装済みです。現在のリポジトリには次が�
 
 - `packages/shared`: 型 / Zod schema / 定数 / 正規化ユーティリティ
 - `apps/api`: Express API 一式(商品 / 画像 / タスク / カテゴリ / タグ / 顧客 / QR / ダッシュボード / 操作ログ)
-- `apps/web`: React 画面一式(PWA 対応、デモ用ゲストログイン対応)
+- `apps/web`: React 画面一式(PWA 対応、デモ用ゲストログインは既定で無効)
 - `firebase/`: Firestore / Storage ルールとインデックス
 - `scripts/deploy` / `cloudbuild.yaml`: Cloud Build による stg / 本番デプロイ(詳細は `docs/deployment.md`)
 - デモデータ投入 / リセット用スクリプト(`npm run seed:demo:*` / `npm run reset:demo-seed:*`)

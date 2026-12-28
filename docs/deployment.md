@@ -146,14 +146,16 @@ Google Cloud 側で少なくとも次を有効化する。
 
 ## 5.3 Authentication を設定する
 
-本アプリは通常環境では**利用者本人のみ**を想定し、demo 環境だけ匿名ゲストを許可する。
+本アプリは**利用者本人のみ**の利用を想定する。demo 環境では、本人のアドレスの代わりに閲覧用アドレスを設定する。
 MVPでは新規登録画面を持たないため、Firebase Authentication で以下を事前に行う。
 
 - Email/Password 認証を有効化する
 - ログイン用ユーザーを手動作成する
 - パスワード再設定メールが送れる状態にする
 - API 側の allowlist 用に `APP_OWNER_EMAIL` を決め、環境変数へ設定する
-- demo Firebase プロジェクトだけ Anonymous 認証を有効化する。stg / prod では有効化しない
+- Anonymous 認証は全環境で無効にする。demo 環境でゲストログインを一時的に使う場合だけ有効化する（9.6.5 参照）
+- 利用者自身による新規アカウント作成を無効にする
+- demo 環境の閲覧用アカウントは、9.6 の手順で準備する
 
 ## 5.4 Firestore / Storage を初期化する
 
@@ -202,14 +204,14 @@ cp .env.example .env
 - `VITE_FIREBASE_STORAGE_BUCKET`
 - `VITE_FIREBASE_MESSAGING_SENDER_ID`
 - `VITE_FIREBASE_APP_ID`
-- `VITE_ENABLE_GUEST_LOGIN`（demo デプロイスクリプトだけ `true`）
+- `VITE_ENABLE_GUEST_LOGIN`（既定は `false`。Cloud Build の `_ENABLE_GUEST_LOGIN` から設定）
 
 ### API 側
 
 - `PORT`
 - `API_BASE_PATH`
 - `APP_OWNER_EMAIL`
-- `ENABLE_GUEST_LOGIN`（demo デプロイスクリプトだけ `true`）
+- `ENABLE_GUEST_LOGIN`（既定は `false`。Cloud Build の `_ENABLE_GUEST_LOGIN` から設定）
 - `CORS_ORIGIN`
 - `GOOGLE_CLOUD_PROJECT`
 - `FIREBASE_PROJECT_ID`
@@ -376,7 +378,11 @@ Bash:
 
 demo 環境では、リポジトリルートの `.env.demo` を正本として次のスクリプトを使う。
 処理内容は stg と同じで、Cloud Build 成功後に demo 環境向けの seed を実行する。
-demo 用スクリプトは `_ENABLE_GUEST_LOGIN=true` を Cloud Build へ渡し、Web の `VITE_ENABLE_GUEST_LOGIN` と Cloud Run の `ENABLE_GUEST_LOGIN` を同時に有効化する。stg / prod 用スクリプトは両方を `false` に固定する。
+ゲストログインは demo でも既定で無効とする。スクリプトは 1 つの値 `_ENABLE_GUEST_LOGIN` を Cloud Build へ渡し、Web の `VITE_ENABLE_GUEST_LOGIN` と Cloud Run の `ENABLE_GUEST_LOGIN` を必ず同じ設定にする。
+有効にできるのは demo 用スクリプトにオプションを付けて実行したときだけで、`.env.demo` の `ENABLE_GUEST_LOGIN` / `VITE_ENABLE_GUEST_LOGIN` は参照しない（9.6.5 参照）。
+初回実行前に 9.6.1 の準備を済ませる。
+
+stg / demo / prod のどのスクリプトも、必須項目は対象環境のファイルに書かれた値だけを使う。`FIREBASE_PROJECT_ID` などが対象のファイルにない場合は、ターミナルに別環境の値が残っていても、デプロイを始める前にエラーで止まる。PowerShell 版は処理を子プロセスで行うため、実行後もターミナルの環境変数は変わらない。
 
 PowerShell:
 
@@ -469,8 +475,123 @@ MVPではまずデプロイ優先で進めてもよいが、本番利用前に�
 - 認証なしで業務APIを叩いた場合、401/403 が返ること
 - 認証ありで一覧取得などの主要APIが正常応答すること
 - `APP_OWNER_EMAIL` と一致しないユーザーでは 403 になること
-- demo 環境では匿名ゲストが利用でき、stg / prod では同じ匿名トークンが 403 になること
+- demo 環境で「ゲストとして試す」ボタンが表示されないこと（古い画面が残っている場合は再読み込みする）
+- demo 環境で閲覧用アカウントではログインでき、それ以外のアカウントでは 403 になること
+- どの環境でも、ゲストログインが無効なら匿名トークンが 403 になること
 - Storage signed URL が API レスポンス経由で生成されること
+
+## 9.6 demo 環境の閲覧用アカウント運用
+
+demo 環境は、メールアドレスとパスワードを渡した相手だけが使えるようにする。
+
+- `.env.demo` の `APP_OWNER_EMAIL` に閲覧用アドレスを設定し、API はそのアドレスのアカウントだけを許可する
+- 許可できるアドレスは 1 つだけである。複数人に見せる場合は、同じアカウントと同じデータを共有する
+- 閲覧用アカウントは読み取り専用ではない。本人アカウントと同じ登録・編集・削除ができる
+- ゲストログインは既定で無効である
+
+### 9.6.1 初回準備
+
+デプロイより先に Firebase 側の設定を済ませる。以下はすべて **demo の Firebase プロジェクト**で行う（コンソールの表示名は版によって異なる場合がある）。
+
+1. Authentication の「Sign-in method（ログイン方法）」で「匿名」を無効にする。「メール / パスワード」は有効のままにする
+2. Authentication の「Settings（設定）」にあるユーザー操作の項目で、利用者自身による「作成（登録）」と「削除」を無効にする。Firebase コンソールと seed（Admin SDK）からの作成は引き続きできる
+3. `.env.demo` を次のように変更する
+
+| 変数 | 設定する値 |
+|---|---|
+| `APP_OWNER_EMAIL` | 閲覧用アドレス。パスワード再設定メールが届くため、**自分が受信でき、相手に知られてもよいもの**を使う |
+| `DEMO_OWNER_PASSWORD` | 必須。閲覧用アカウントの初期パスワード。他で使っていない新しいものを、12 文字以上の英数字で設定する（`#`、引用符、空白は読み込み方が異なるため使わない） |
+| `ENABLE_GUEST_LOGIN` / `VITE_ENABLE_GUEST_LOGIN` | 行があれば `false` にする。デプロイスクリプトは参照しないが、実際の動作と食い違わないようにする |
+
+4. demo 用デプロイスクリプトをオプションなしで実行する（9.2.1 参照）
+5. 9.5 の demo 環境の項目を確認する
+
+### 9.6.2 閲覧用アカウントが作られる条件
+
+demo 用デプロイスクリプトは、Cloud Build の成功後に seed を実行する。seed は `APP_OWNER_EMAIL` のアカウントを次の条件で作成する。
+
+| 状態 | 動作 |
+|---|---|
+| アカウントがない | `DEMO_OWNER_PASSWORD` をパスワードにして作成する |
+| `.env.demo` に `DEMO_OWNER_PASSWORD` がない | デプロイスクリプトは、デプロイを始める前にエラーで止まる。`npm run seed:demo:demo` の直接実行では、アカウントもない場合にエラーで止まる。どちらも、ターミナルや `.env` にある値は使わない |
+| アカウントがある | 何もしない。`DEMO_OWNER_PASSWORD` を変えてもパスワードは変わらず、無効化したアカウントも有効に戻らない |
+| `DEMO_SEED_ENABLED=false` が `.env.demo` またはターミナルに設定されている（`.env.demo` に項目がなければ `.env` の値も使われる。直接実行では、どちらにもなければ `apps/api/.env` の値も使われる） | seed 全体を実行しないため、アカウントも作成しない。`npm run seed:demo:demo` の直接実行でも同じ |
+
+- demo では `APP_PASS` を閲覧用アカウントのパスワードに使わない（stg のデプロイスクリプトは、`.env.stg` の `DEMO_OWNER_PASSWORD` が空なら `.env.stg` の `APP_PASS` を使う。stg でも `.env` にあるパスワードは使わない）
+- 閲覧用アドレスのアカウントが既にある場合は、パスワード再設定メールで新しいパスワードに変更してから渡す
+
+### 9.6.3 見せる前にデモデータをリセットする
+
+デプロイ時の seed は不足分を補うだけで、変更されたデータを元に戻さない。見せる前に、誰も使っていない状態で次を PowerShell で実行する。Google Cloud の認証が切れている場合は、先に `gcloud auth application-default login` を実行する。
+
+1. seed が無効になっていないことを確認する。無効のまま進めると、削除だけが行われ、データが再投入されない。次のコマンドで `false` が表示された場合、ターミナルか `.env.demo` の設定なら外す。`.env` か `apps/api/.env` だけが `false` なら、それらは変えずに `.env.demo` へ `DEMO_SEED_ENABLED=true` を書く
+
+```powershell
+$env:DEMO_SEED_ENABLED; Get-Item .env, apps/api/.env, .env.demo -ErrorAction SilentlyContinue | Select-String -Pattern '^\s*DEMO_SEED_ENABLED\s*='
+```
+
+2. dry-run で対象を確認する。`project=` が demo のプロジェクト ID であることと、`skippedUnsafe` の件数を見る
+
+```powershell
+npm run reset:demo-seed:demo -- --dry-run
+```
+
+3. 削除して seed を再投入する。最後に `Firestore seed finished` と表示されることを確認する
+
+```powershell
+$env:DEMO_SEED_RESET_DEMO_CONFIRM = (Select-String -Path .env.demo -Pattern '^FIREBASE_PROJECT_ID=(.+)$').Matches[0].Groups[1].Value
+$env:DEMO_SEED_DEMO_CONFIRM = $env:DEMO_SEED_RESET_DEMO_CONFIRM
+npm run reset:demo-seed:demo -- --execute
+npm run seed:demo:demo
+```
+
+4. 閲覧用アカウントでログインし、一覧とダッシュボードの表示を確認する
+
+このコマンドが削除するのは seed が作ったデータだけである。次のものは残るため、不要なら Firebase コンソールでプロジェクトが demo であることを確認してから手動で削除する。
+
+- 利用者が追加した商品、顧客、タスク、カテゴリ、タグ
+- 名称が変更された seed データ（`skippedUnsafe` に数えられ、seed でも上書きされない）
+- アップロードされた画像（Cloud Storage）
+- `operationLogs` と `counters`（`counters` は採番に使うため削除しない）
+
+### 9.6.4 見せ終わった後
+
+次のどちらかを行う。
+
+- パスワードを変更する: ログイン画面の「パスワード再設定」または Firebase コンソールから再設定メールを送り、新しいパスワードにする。次に見せる相手には新しいパスワードを渡す
+- アカウントを無効化する: Firebase コンソールの Authentication の「Users（ユーザー）」で無効にする。次に見せるときに有効へ戻し、パスワードも変更する
+
+注意:
+
+- **アカウントは削除しない**。API はメールアドレスの一致で許可を判定するため、削除すると、同じアドレスで第三者に再登録されるおそれがある
+- `.env.demo` の `DEMO_OWNER_PASSWORD` も新しい値に変えておく。渡したパスワードを残すと、次に seed がアカウントを作成するときに再び使われる
+- ログイン済みの端末には、反映まで最大 1 時間かかる
+
+すぐに止める場合は、上のどちらかを行ったうえで、次の手順で再デプロイする。
+
+1. `.env.demo` の `APP_OWNER_EMAIL` を、相手に渡していない自分のアドレスに変える
+2. 同時に `DEMO_OWNER_PASSWORD` を、これまで渡したことのない新しい値に変える。古い値のままだと、変更先のアカウントが以前のパスワードで作成される
+3. 変更先のアカウントが既にある場合は、そのパスワードを誰にも渡していないことを確認する。seed は既存アカウントのパスワードを変更しない
+4. demo 用デプロイスクリプトをオプションなしで実行する
+
+### 9.6.5 ゲストログインを一時的に有効にする場合
+
+通常は使わない。有効にすると、URL を知っている人は誰でも demo 環境を操作できる。
+
+1. demo の Firebase プロジェクトで「匿名」と、利用者自身による「作成（登録）」を有効にする
+2. オプションを付けてデプロイする
+
+```powershell
+.\scripts\deploy\gcloud-builds-submit-demo.ps1 -EnableGuestLogin
+```
+
+```bash
+bash ./scripts/deploy/gcloud-builds-submit-demo.sh --enable-guest-login
+```
+
+3. 終わったら、オプションなしで再デプロイし、1 の設定を無効に戻す
+
+オプションの指定は次回のデプロイに引き継がれない。stg / prod 用スクリプトで指定した場合や、未対応のオプションを付けた場合は、デプロイを始める前にエラーで止まる。
 
 ---
 
@@ -733,6 +854,8 @@ npm run reset:demo-seed:demo -- --dry-run
 
 #### demo 実削除して seed 再投入
 
+事前の確認、リセットで残るデータ、再投入後の確認は 9.6.3 を参照する。
+
 ```powershell
 $env:DEMO_SEED_RESET_DEMO_CONFIRM = (Select-String -Path .env.demo -Pattern '^FIREBASE_PROJECT_ID=(.+)$').Matches[0].Groups[1].Value
 $env:DEMO_SEED_DEMO_CONFIRM = $env:DEMO_SEED_RESET_DEMO_CONFIRM
@@ -744,6 +867,7 @@ npm run seed:demo:demo
 
 `beforeProduction` は `inProduction`、`onDisplay` は `consignmentSale` へ更新する。
 既定は dry-run で、実更新時のみ確認用環境変数を設定する。
+対象環境は、実行するたびに `--target` で指定する。`--target` がない場合は、ターミナルの環境変数 `PRODUCT_STATUS_MIGRATION_TARGET` を使う。どちらも未指定なら `emulator` として扱い、エミュレーターの設定がなければエラーで止まる。環境ファイルに書いた `PRODUCT_STATUS_MIGRATION_TARGET` は使わない。
 
 #### stg dry-run
 

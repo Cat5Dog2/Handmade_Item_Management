@@ -1,14 +1,9 @@
-import "../env";
-
-import { existsSync, readFileSync } from "node:fs";
-import path from "node:path";
 import type { Auth } from "firebase-admin/auth";
 import type {
   DocumentData,
   Firestore,
   WriteBatch
 } from "firebase-admin/firestore";
-import dotenv from "dotenv";
 import {
   DEFAULT_DEMO_OWNER_PASSWORD,
   buildDemoSeedData,
@@ -23,6 +18,7 @@ import {
   getFirebaseAuthClient,
   getFirestoreDb
 } from "../firebase/firebase-admin";
+import { loadTargetEnv } from "../target-env";
 
 interface SeedDocument {
   collectionPath: string;
@@ -40,39 +36,6 @@ const FIRESTORE_RETRY_DELAY_MS = 1_000;
 const AUTH_RETRY_ATTEMPTS = 30;
 const AUTH_RETRY_DELAY_MS = 1_000;
 const BATCH_WRITE_LIMIT = 400;
-const repoRoot = path.resolve(__dirname, "..", "..", "..", "..");
-
-function loadEnvFile(fileName: string, { overwrite = true } = {}) {
-  const envPath = path.join(repoRoot, fileName);
-
-  if (!existsSync(envPath)) {
-    return;
-  }
-
-  const parsed = dotenv.parse(readFileSync(envPath));
-
-  for (const [key, value] of Object.entries(parsed)) {
-    if (!overwrite && process.env[key] !== undefined) {
-      continue;
-    }
-
-    if (value.trim() === "" && process.env[key] !== undefined) {
-      continue;
-    }
-
-    process.env[key] = value;
-  }
-}
-
-function loadTargetEnv(target: DemoSeedTarget) {
-  loadEnvFile(".env", {
-    overwrite: target !== "emulator"
-  });
-
-  if (target === "stg" || target === "demo") {
-    loadEnvFile(`.env.${target}`);
-  }
-}
 
 function sleep(milliseconds: number) {
   return new Promise((resolve) => {
@@ -316,13 +279,15 @@ async function ensureCounters(db: Firestore) {
 }
 
 async function seedDemoData() {
-  if (!isDemoSeedEnabled()) {
+  // Env files can overwrite the flag, so keep an opt-out given for this run.
+  const isDisabledByCaller = !isDemoSeedEnabled();
+  const target = resolveDemoSeedTarget();
+  loadTargetEnv(target, { overwriteWithBaseEnv: target !== "emulator" });
+
+  if (isDisabledByCaller || !isDemoSeedEnabled()) {
     console.log("[demo-seed] DEMO_SEED_ENABLED=false; seed skipped");
     return;
   }
-
-  const target = resolveDemoSeedTarget();
-  loadTargetEnv(target);
 
   const runtime = assertDemoSeedTargetSafety(target);
 

@@ -138,15 +138,32 @@ describe("LoginRoute", () => {
     expect(screen.getByRole("button", { name: "ログイン" })).toBeDisabled();
   });
 
-  it("does not show guest login when the feature flag is disabled", () => {
-    vi.stubEnv("VITE_ENABLE_GUEST_LOGIN", "false");
+  it.each([undefined, "", "false"])(
+    "shows only the regular login when VITE_ENABLE_GUEST_LOGIN is %j",
+    (flagValue) => {
+      vi.stubEnv("VITE_ENABLE_GUEST_LOGIN", flagValue);
+      setDefaultHooks();
+
+      renderLoginRoute();
+
+      expect(
+        screen.getByRole("button", { name: "ログイン" })
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /ゲスト/ })
+      ).not.toBeInTheDocument();
+    }
+  );
+
+  it("reads the guest login flag the same way as the API", () => {
+    vi.stubEnv("VITE_ENABLE_GUEST_LOGIN", " TRUE ");
     setDefaultHooks();
 
     renderLoginRoute();
 
     expect(
-      screen.queryByRole("button", { name: "ゲストとして試す" })
-    ).not.toBeInTheDocument();
+      screen.getByRole("button", { name: "ゲストとして試す" })
+    ).toBeInTheDocument();
   });
 
   it("starts guest login when the demo feature flag is enabled", async () => {

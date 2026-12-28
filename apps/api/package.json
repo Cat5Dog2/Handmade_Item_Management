@@ -22,8 +22,8 @@
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "firebase-admin": "^13.0.2",
-    "multer": "^2.1.1",
-    "sharp": "^0.34.5"
+    "multer": "^2.5.0",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",

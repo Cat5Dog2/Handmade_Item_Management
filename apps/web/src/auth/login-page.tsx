@@ -27,7 +27,7 @@ function LoginPage() {
   const { clearAuthNotice, authNotice } = useAuthSession();
   const { guestLogin, login, sendPasswordResetEmail } = useAppAuth();
   const isGuestLoginEnabled =
-    import.meta.env.VITE_ENABLE_GUEST_LOGIN === "true";
+    import.meta.env.VITE_ENABLE_GUEST_LOGIN?.trim().toLowerCase() === "true";
   const [isGuestLoginSubmitting, setIsGuestLoginSubmitting] = useState(false);
   const [isPasswordResetOpen, setIsPasswordResetOpen] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);

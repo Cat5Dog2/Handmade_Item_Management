@@ -1,6 +1,13 @@
+[CmdletBinding()]
 param(
   [ValidateSet("stg", "demo", "prod")]
-  [string] $DeployEnvironment = "stg"
+  [string] $DeployEnvironment = "stg",
+
+  # Guest login stays disabled unless it is requested for this run.
+  [switch] $EnableGuestLogin,
+
+  # Internal: set when this script has restarted itself in a child process.
+  [switch] $IsChildProcess
 )
 
 $ErrorActionPreference = "Stop"
@@ -8,6 +15,36 @@ Set-StrictMode -Version Latest
 
 if ($PSVersionTable.PSVersion.Major -ge 7) {
   $PSNativeCommandUseErrorActionPreference = $true
+}
+
+if ($EnableGuestLogin -and $DeployEnvironment -ne "demo") {
+  throw "-EnableGuestLogin is only available for the demo environment."
+}
+
+if (-not $IsChildProcess) {
+  # The steps below change environment variables. Run them in a child process so
+  # that the caller's session keeps its own values and never receives these.
+  $childArguments = @(
+    "-NoProfile",
+    "-File",
+    $PSCommandPath,
+    "-DeployEnvironment",
+    $DeployEnvironment,
+    "-IsChildProcess"
+  )
+
+  if ($EnableGuestLogin) {
+    $childArguments += "-EnableGuestLogin"
+  }
+
+  $powershellName = if ($PSVersionTable.PSEdition -eq "Core") { "pwsh" } else { "powershell" }
+  & (Join-Path $PSHOME $powershellName) @childArguments
+
+  if ($LASTEXITCODE -ne 0) {
+    throw "The $DeployEnvironment deploy failed with exit code $LASTEXITCODE."
+  }
+
+  return
 }
 
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..\..")).Path
@@ -115,9 +152,7 @@ function Resolve-GoogleApplicationCredentials {
   $env:GOOGLE_APPLICATION_CREDENTIALS = $adcPath
 }
 
-Import-EnvFile -Path $envFile
-
-Assert-RequiredEnv -Names @(
+$requiredEnvNames = @(
   "APP_OWNER_EMAIL",
   "CORS_ORIGIN",
   "FIREBASE_PROJECT_ID",
@@ -129,15 +164,42 @@ Assert-RequiredEnv -Names @(
   "VITE_FIREBASE_APP_ID"
 )
 
+if ($DeployEnvironment -eq "demo") {
+  $requiredEnvNames += "DEMO_OWNER_PASSWORD"
+}
+
+$seedDisabledByCaller = "$($env:DEMO_SEED_ENABLED)".Trim() -eq "false"
+
+# These values select the deploy target and its accounts. Drop inherited ones so
+# that a key missing from the env file stops the deploy instead of reusing the
+# value of another environment.
+$requiredEnvNames + @(
+  "GOOGLE_CLOUD_PROJECT",
+  "VITE_FIREBASE_MEASUREMENT_ID",
+  "DEMO_OWNER_PASSWORD",
+  "APP_PASS"
+) | ForEach-Object {
+  Remove-Item -LiteralPath "Env:$_" -ErrorAction SilentlyContinue
+}
+
+Import-EnvFile -Path $envFile
+
+Assert-RequiredEnv -Names $requiredEnvNames
+
+if ($seedDisabledByCaller) {
+  $env:DEMO_SEED_ENABLED = "false"
+}
+
 if ([string]::IsNullOrWhiteSpace($env:GOOGLE_CLOUD_PROJECT)) {
   $env:GOOGLE_CLOUD_PROJECT = $env:FIREBASE_PROJECT_ID
 }
 
-$enableGuestLogin = if ($DeployEnvironment -eq "demo") { "true" } else { "false" }
+# Passed to both the Web build and Cloud Run through _ENABLE_GUEST_LOGIN.
+$guestLoginValue = if ($EnableGuestLogin) { "true" } else { "false" }
 
 $substitutions = @(
   "_APP_OWNER_EMAIL=$($env:APP_OWNER_EMAIL)",
-  "_ENABLE_GUEST_LOGIN=$enableGuestLogin",
+  "_ENABLE_GUEST_LOGIN=$guestLoginValue",
   "_CORS_ORIGIN=$($env:CORS_ORIGIN)",
   "_FIREBASE_PROJECT_ID=$($env:FIREBASE_PROJECT_ID)",
   "_FIREBASE_STORAGE_BUCKET=$($env:FIREBASE_STORAGE_BUCKET)",
@@ -169,7 +231,9 @@ try {
     $env:DEMO_SEED_COUNT = if ($env:DEMO_SEED_COUNT) { $env:DEMO_SEED_COUNT } else { "25" }
     $seedConfirmEnvName = if ($DeployEnvironment -eq "demo") { "DEMO_SEED_DEMO_CONFIRM" } else { "DEMO_SEED_STG_CONFIRM" }
     [Environment]::SetEnvironmentVariable($seedConfirmEnvName, $env:FIREBASE_PROJECT_ID, "Process")
-    $env:DEMO_OWNER_PASSWORD = if ($env:DEMO_OWNER_PASSWORD) { $env:DEMO_OWNER_PASSWORD } else { $env:APP_PASS }
+    if ($DeployEnvironment -ne "demo" -and -not $env:DEMO_OWNER_PASSWORD) {
+      $env:DEMO_OWNER_PASSWORD = $env:APP_PASS
+    }
     $env:FIRESTORE_EMULATOR_HOST = ""
     $env:FIREBASE_AUTH_EMULATOR_HOST = ""
 
